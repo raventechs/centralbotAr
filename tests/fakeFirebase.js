@@ -80,10 +80,12 @@ const dbObj = {
     return fn(tx);
   },
 };
+const PUSHES = [];
 const fake = {
   apps: [1],
+  messaging: () => ({ sendEachForMulticast: async m => { PUSHES.push(m); const responses = m.tokens.map(t => /MALO/.test(t) ? { success: false, error: { code: 'messaging/registration-token-not-registered' } } : { success: true }); return { responses, successCount: responses.filter(x => x.success).length, failureCount: responses.filter(x => !x.success).length }; } }),
   initializeApp() {}, credential: { cert: () => ({}) },
   firestore: Object.assign(() => dbObj, { FieldValue }),
   auth: () => ({ getUser: async uid => ({ customClaims: F_claims[uid] || {} }), setCustomUserClaims: async (uid, c) => { F_claims[uid] = c; }, verifyIdToken: async t => { const m = String(t).match(/^tok:(.+?):(.+?)(?::(ver))?$/); if (!m) throw new Error("bad"); return { uid: m[1], email: m[2], email_verified: m[3] === "ver" }; } }),
 };
-module.exports = { fake, store, Ts, reset: () => store.clear(), seed: (path, data) => store.set(path, cloneConTs(data)), read: p => store.get(p) };
+module.exports = { PUSHES, fake, store, Ts, reset: () => store.clear(), seed: (path, data) => store.set(path, cloneConTs(data)), read: p => store.get(p) };

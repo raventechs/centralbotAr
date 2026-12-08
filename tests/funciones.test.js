@@ -1,4 +1,4 @@
-/* Pruebas de laboratorio de las funciones de servidor de CentralbotAr v1.0 (Firebase y Meta simulados).  Correr: node tests/funciones.test.js */
+/* Pruebas de laboratorio de las funciones de servidor de CentralbotAr v1.1 (Firebase y Meta simulados).  Correr: node tests/funciones.test.js */
 const Module = require("module"), crypto = require("crypto");
 const F = require("./fakeFirebase");
 const orig = Module._load;
@@ -32,6 +32,7 @@ const envMsg = require("../netlify/functions/enviarMensaje");
 const envCamp = require("../netlify/functions/enviarCampana");
 const conectar = require("../netlify/functions/conectarLinea");
 const quien = require("../netlify/functions/quienSoy");
+const regPush = require("../netlify/functions/registrarPush");
 
 const firmar = raw => "sha256=" + crypto.createHmac("sha256", "secreto_meta").update(raw).digest("hex");
 const evWebhook = (payload, firmaMala) => { const raw = JSON.stringify(payload); return { httpMethod: "POST", body: raw, headers: { "x-hub-signature-256": firmaMala ? "sha256=00" : firmar(raw) } }; };
@@ -280,6 +281,60 @@ function sembrarNegocio(extra = {}) {
   base(); F.seed("negocios/n1/campanas/c1", { estado: "borrador", _demo: true });
   r = await envCamp.handler(ev({ negocioId: "n1", campanaId: "c1", accion: "iniciar" }, "tok:u1:a@a.com"));
   check(r.statusCode === 400 && j(r).error === "campana_de_practica", "las campañas de práctica nunca salen por la API");
+
+  /* ═══ avisos push (v1.1) ═══ */
+  console.log("• avisos push");
+  const TOKA = "tokenCelularDueno_aaaaaaaaaaaaaaaaaaaa", TOKB = "tokenCelularAgente_bbbbbbbbbbbbbbbbbbbb", TOKM = "tokenVencido_MALO_cccccccccccccccccc";
+  sembrarNegocio();
+  r = await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com"));
+  check(r.statusCode === 200, "el dueño registra su celular");
+  r = await regPush.handler(ev({ negocioId: "n1", token: TOKB }, "tok:ag:b@b.com"));
+  check(r.statusCode === 200, "un agente registra su celular");
+  r = await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com"));
+  check(F.PUSHES.length === 0 && Object.keys([...require("./fakeFirebase").store.keys()].filter(k => k.startsWith("negocios/n1/pushTokens/"))).length === 2, "registrar el mismo celular dos veces no lo duplica");
+  r = await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:otro:c@c.com"));
+  check(r.statusCode === 403, "alguien de otro negocio no puede registrar celulares en este");
+  r = await regPush.handler(ev({ negocioId: "n1", token: "corto" }, "tok:u1:a@a.com"));
+  check(r.statusCode === 400, "token inválido se rechaza");
+  r = await regPush.handler({ httpMethod: "POST", headers: {}, body: JSON.stringify({ negocioId: "n1", token: TOKA }) });
+  check(r.statusCode === 401, "sin sesión no se registra");
+  // derivación urgente fuera de horario => avisa una sola vez
+  sembrarNegocio({ horario: hor });
+  await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com")); await regPush.handler(ev({ negocioId: "n1", token: TOKM }, "tok:u1:a@a.com"));
+  F.PUSHES.length = 0;
+  Date.now = () => new Date("2026-11-15T13:00:00Z").getTime();
+  iaRespuesta = '{"tipo":"otro","derivar":true,"urgente":true,"motivo":"alarma","respuesta":"ya te contactamos"}';
+  await webhook.handler(evWebhook(payloadMsg("p1", "suena la alarma!")));
+  check(F.PUSHES.length === 1 && F.PUSHES[0].tokens.length === 2, "una derivación manda un aviso a todos los celulares");
+  check(F.PUSHES[0].data.urgente === "1" && /URGENTE/.test(F.PUSHES[0].data.titulo) && F.PUSHES[0].data.convId === "111_5491155551111" && F.PUSHES[0].data.cuerpo.includes("alarma"), "el aviso trae título urgente, texto y el chat a abrir");
+  check(!F.PUSHES[0].notification, "el mensaje es solo de datos (lo dibuja el service worker)");
+  check(!require("./fakeFirebase").store.has("negocios/n1/pushTokens/" + require("crypto").createHash("sha1").update(TOKM).digest("hex")), "el celular con token vencido se borra solo");
+  await webhook.handler(evWebhook(payloadMsg("p2", "hola? sigo esperando")));
+  check(F.PUSHES.length === 1, "si el chat ya estaba derivado no se vuelve a avisar (sin spam)");
+  // en horario, presupuesto => pendiente => avisa
+  sembrarNegocio({ horario: hor }); await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com")); F.PUSHES.length = 0;
+  Date.now = () => lunes10.getTime();
+  iaRespuesta = '{"tipo":"otro","derivar":true,"urgente":false,"respuesta":"x"}';
+  await webhook.handler(evWebhook(payloadMsg("p3", "quiero un presupuesto")));
+  check(F.PUSHES.length === 1 && F.PUSHES[0].data.urgente === "0", "pregunta que espera a una persona también avisa (no urgente)");
+  // pregunta frecuente respondida por el bot => no avisa
+  sembrarNegocio({ horario: hor }); await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com")); F.PUSHES.length = 0;
+  iaRespuesta = '{"tipo":"faq","derivar":false,"urgente":false,"respuesta":"de 9 a 18"}';
+  await webhook.handler(evWebhook(payloadMsg("p4", "horario?")));
+  check(F.PUSHES.length === 0, "si el bot resuelve solo, no molesta al dueño");
+  // imagen => avisa
+  sembrarNegocio(); await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com")); F.PUSHES.length = 0;
+  await webhook.handler(evWebhook(payloadMsg("p5", "", "5491155551111", "111", "image")));
+  check(F.PUSHES.length === 1, "una imagen (que el bot no atiende) avisa");
+  // sin celulares registrados no falla
+  sembrarNegocio(); iaRespuesta = '{"tipo":"otro","derivar":true,"urgente":false,"respuesta":"x"}'; F.PUSHES.length = 0;
+  r = await webhook.handler(evWebhook(payloadMsg("p6", "presupuesto")));
+  check(r.statusCode === 200 && F.PUSHES.length === 0, "sin celulares registrados el webhook sigue funcionando");
+  // baja
+  sembrarNegocio(); await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com"));
+  r = await regPush.handler(ev({ negocioId: "n1", token: TOKA, accion: "baja" }, "tok:u1:a@a.com"));
+  check(r.statusCode === 200 && ![...require("./fakeFirebase").store.keys()].some(k => k.startsWith("negocios/n1/pushTokens/")), "desactivar quita el celular");
+  Date.now = antes;
 
   console.log(`\n${okN} verificaciones OK, ${malN} fallas`);
   process.exit(malN ? 1 : 0);

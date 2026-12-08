@@ -160,10 +160,31 @@ async function cargarLinea(negocioId, lineaId) {
   return null;
 }
 
+
+/* ───────── Avisos push al equipo (v1.1) ─────────
+   Los tokens viven en negocios/{id}/pushTokens/{hash} (solo el servidor los lee y escribe; las reglas no los exponen).
+   Mensaje "solo datos": el service worker del panel arma la notificación. Los tokens vencidos se borran solos. */
+async function avisarEquipo(negRef, aviso) {
+  try {
+    const snap = await negRef.collection("pushTokens").get();
+    if (snap.empty) return { enviados: 0 };
+    const docs = snap.docs, tokens = docs.map(d => d.data().token).filter(Boolean);
+    if (!tokens.length) return { enviados: 0 };
+    const data = { titulo: String(aviso.titulo || "CentralbotAr").slice(0, 80), cuerpo: String(aviso.cuerpo || "").slice(0, 160), convId: String(aviso.convId || ""), urgente: aviso.urgente ? "1" : "0", tag: "conv_" + String(aviso.convId || "x") };
+    const r = await admin.messaging().sendEachForMulticast({ tokens, data, android: { priority: "high" }, webpush: { headers: { Urgency: "high", TTL: "86400" } } });
+    let malos = 0;
+    for (let i = 0; i < r.responses.length; i++) {
+      const x = r.responses[i];
+      if (!x.success && x.error && /registration-token-not-registered|invalid-registration-token|invalid-argument/.test(String(x.error.code))) { await docs[i].ref.delete(); malos++; }
+    }
+    return { enviados: r.successCount, borrados: malos };
+  } catch (e) { console.error("avisarEquipo:", e && e.message || e); return { enviados: 0, error: String(e && e.message || e) }; }
+}
+
 function limpiarTelefono(t) { return String(t || "").replace(/\D/g, ""); }
 
 module.exports = {
   admin, init, TZ, ADMIN_EMAIL, LIMITES, corsHeaders, resp, verificarUsuario, partesAR, mesClave, enHorario,
   reservarContador, devolverContador, enviarTexto, enviarPlantilla, graphPost, firmaValida,
-  buscarLineaPorPhone, cargarLinea, limpiarTelefono,
+  buscarLineaPorPhone, cargarLinea, limpiarTelefono, avisarEquipo,
 };

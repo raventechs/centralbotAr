@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  CENTRALBOTAR — v1.0
-  Fecha de esta versión: 2026-11-17
+  CENTRALBOTAR — v1.1
+  Fecha de esta versión: 2026-12-08
+  v1.1: aviso push al celular del dueño y los agentes cuando una conversación necesita a una persona (derivada, urgente o pendiente).
+        Se activa con un botón en Configuración; al tocar el aviso abre ese chat. No cambia reglas ni datos.
   v1.0: reescritura completa sobre el estándar RavenTechs de 12 puntos.
    · Nuevo: Contactos (importar planilla, etiquetas, consentimiento, bajas), Plantillas, Campañas por lote con tope mensual,
      Líneas de WhatsApp (varios números por cuenta: Seguridad Oeste y RavenTechs), Mi equipo (invitación de un solo uso),
@@ -14,7 +16,7 @@
    · Seguridad: el token de WhatsApp ya no se guarda en el documento del negocio (vive en un lugar que solo lee el servidor);
      los textos de los chats se escapan (antes podían ejecutar código); el webhook valida la firma de Meta.
   v0.2 (2026-10-26): backup automático/manual/restaurar.   v0.1 (2026-06-28): esqueleto inicial.
-  PENDIENTE: aviso push al dueño cuando una conversación se deriva; imágenes y audios en la bandeja; creación de plantillas
+  PENDIENTE: imágenes y audios en la bandeja; creación de plantillas
   directo en Meta desde el panel; backup nocturno desde servidor (ver estándar, punto 6).
   ════════════════════════════════════════════════════════════
 -->
@@ -35,6 +37,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js"></script>
 <style>
 :root{
   --navy:#0f1e3d;--navy3:#1e2f55;--blue:#1d4ed8;--purple:#8E44AD;
@@ -514,6 +517,12 @@ var __rtPWA = (function() {
           </div>
           <p class="muted" style="margin-top:10px">Último backup: <span id="ultimoBackupFecha">—</span> · <span id="bkMsg"></span></p>
         </div>
+        <div class="card" id="cfg-push">
+          <h3>🔔 Avisos en este celular</h3>
+          <p class="muted" style="margin-top:0">Te avisa cuando un cliente necesita que lo atienda una persona (urgencias, presupuestos, reclamos). Activalo en cada celular donde quieras recibirlos.</p>
+          <div class="row"><button class="btn-sm gold" data-act="push-on">Activar avisos</button><button class="btn-sm outline" data-act="push-off">Desactivar</button></div>
+          <p class="muted" id="push-msg"></p>
+        </div>
         <div class="card" id="cfg-practica">
           <h3>🎓 Modo práctica</h3>
           <p class="muted" style="margin-top:0">Carga contactos, una plantilla y chats de ejemplo para que pruebes todo sin escribirle a nadie. Los envíos de práctica son simulados y no salen a WhatsApp. «Quitar» borra solo lo marcado como práctica.</p>
@@ -543,7 +552,8 @@ var __rtPWA = (function() {
 
 <script>
 // ============================================================ CONFIG ============================================================
-const APP = 'CentralbotAr', VERSION = '1.0';
+const APP = 'CentralbotAr', VERSION = '1.1';
+const VAPID_KEY = '';   // Clave pública web push (Firebase > Configuración > Cloud Messaging > Certificados web push). Vacío = el botón de avisos no se muestra.
 const WA_ACTIVAR = '';   // WhatsApp del dueño para el botón «Activar mi cuenta» (con código de país, ej. 5491155551234). Vacío = el botón no se muestra.
 const FN = 'https://magnificent-jalebi-8408d5.netlify.app/.netlify/functions';
 const DIAS_PRUEBA = 14;
@@ -785,7 +795,7 @@ function iniciarListeners() {
   S.unsub.neg = nref().onSnapshot(s => { if (!s.exists) return; S.neg = s.data(); evaluarBloqueo(); if (S.pagina === 'config') renderConfig(); if (S.pagina === 'campanas') renderCampanas(); }, e => logError('neg', e.code));
   S.unsub.convs = nref().collection('conversaciones').orderBy('ultimoMensajeFecha', 'desc').limit(300).onSnapshot(s => {
     S.convs = s.docs.map(d => Object.assign({ id: d.id }, d.data()));
-    actualizarBadge(); if (S.pagina === 'bandeja') renderConvList();
+    actualizarBadge(); if (S.pagina === 'bandeja') renderConvList(); intentarAbrirPendiente();
     if (S.convId && S.pagina === 'bandeja') refrescarCabeceraChat();
   }, e => { $('conv-list').innerHTML = `<div class="empty-inbox">Error: ${esc(e.code || e.message)}</div>`; });
   S.unsub.cont = nref().collection('contactos').limit(5000).onSnapshot(s => { S.contactos = s.docs.map(d => Object.assign({ id: d.id }, d.data())); if (S.pagina === 'contactos') renderContactos(); }, e => logError('contactos', e.code));
@@ -1190,8 +1200,51 @@ async function invitar() { const code = codigoAzar(16); await nref().collection(
 function barraUso(etq, u, l) { const p = l ? Math.min(100, Math.round(u / l * 100)) : 0; return `<div style="margin-bottom:12px"><b style="font-size:13px">${etq}</b><div class="barra"><i class="${p >= 100 ? 'red' : p >= 80 ? 'warn' : ''}" style="width:${p}%"></i></div><span class="muted">${u} de ${l} (${p}%)</span></div>`; }
 function renderConfig() {
   $('cfg-uso').innerHTML = S.esOwner ? barraUso('Respuestas del bot', usado('mensajesEsteMes'), limite('limiteMensajesMes')) + barraUso('Envíos de campañas', usado('enviosEsteMes'), limite('limiteEnviosMes')) + '<p class="muted">Los contadores se reinician solos el día 1 de cada mes. Si necesitás más, pedilo desde tu plan.</p>' : '<p class="muted">Solo el dueño ve el uso del plan.</p>';
+  pintarPush();
   const u = (function () { try { return localStorage.getItem('centralbotar-ultimo-backup'); } catch (e) { return null; } })(); if (u) $('ultimoBackupFecha').textContent = u;
 }
+
+// ---------- Avisos push (v1.1) ----------
+function pushSoportado() { return !!(VAPID_KEY && 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window && firebase.messaging && firebase.messaging.isSupported && firebase.messaging.isSupported()); }
+function pintarPush() {
+  const c = $('cfg-push'); if (!c) return;
+  c.classList.toggle('hidden', !VAPID_KEY);
+  if (!VAPID_KEY) return;
+  const m = $('push-msg');
+  if (!pushSoportado()) { m.textContent = 'Este navegador no permite avisos. En iPhone: primero instalá la app (Compartir > Agregar a inicio) y abrila desde el ícono.'; return; }
+  m.textContent = Notification.permission === 'granted' ? (localStorage.getItem('centralbotar-push') === '1' ? '✅ Avisos activados en este celular.' : 'Permiso dado. Tocá "Activar avisos" para terminar.') : (Notification.permission === 'denied' ? '⛔ Bloqueaste las notificaciones. Habilitalas desde los ajustes del navegador y volvé a intentar.' : 'Todavía no activaste los avisos en este celular.');
+}
+async function activarPush() {
+  if (!pushSoportado()) return pintarPush();
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return pintarPush();
+    const reg = await navigator.serviceWorker.ready;
+    const token = await firebase.messaging().getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+    if (!token) throw new Error('sin token');
+    const r = await fnPost('registrarPush', { token, accion: 'alta' });
+    if (!r.ok) return toast(r.texto, true);
+    try { localStorage.setItem('centralbotar-push', '1'); localStorage.setItem('centralbotar-push-tok', token); } catch (e) {}
+    toast('🔔 Avisos activados'); pintarPush();
+  } catch (e) { logError('push', e && e.message); toast('No se pudieron activar los avisos. Probá de nuevo.', true); }
+}
+async function desactivarPush() {
+  try {
+    const tok = localStorage.getItem('centralbotar-push-tok');
+    if (tok) await fnPost('registrarPush', { token: tok, accion: 'baja' });
+    try { await firebase.messaging().deleteToken(); } catch (e) {}
+    localStorage.removeItem('centralbotar-push'); localStorage.removeItem('centralbotar-push-tok');
+    toast('Avisos desactivados en este celular'); pintarPush();
+  } catch (e) { toast('No se pudo desactivar. Probá de nuevo.', true); }
+}
+// Al tocar un aviso se abre ese chat (?conv=… o mensaje del service worker)
+function abrirDesdeAviso(id) { if (!id) return; S.convPendiente = id; intentarAbrirPendiente(); }
+function intentarAbrirPendiente() {
+  if (!S.convPendiente || !S.user || !S.convs.some(c => c.id === S.convPendiente)) return;
+  const id = S.convPendiente; S.convPendiente = null; showPage('bandeja'); abrirConversacion(id);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.abrirConv) abrirDesdeAviso(e.data.abrirConv); });
+try { const cq = new URLSearchParams(location.search).get('conv'); if (cq) S.convPendiente = cq; } catch (e) {}
 
 // ---------- Backup (estándar punto 6) ----------
 function _bkSer(v) { if (v && typeof v === 'object') { if (typeof v.toMillis === 'function' && 'seconds' in v && 'nanoseconds' in v) return { __ts: [v.seconds, v.nanoseconds] }; if (Array.isArray(v)) return v.map(_bkSer); const o = {}; Object.keys(v).forEach(k => { o[k] = _bkSer(v[k]); }); return o; } return v; }
@@ -1304,7 +1357,7 @@ const ACT = {
   'ln-desconectar': async el => { if (!confirm('¿Desconectar este número? Dejás de recibir y enviar mensajes por él hasta volver a conectarlo.')) return; const r = await fnPost('conectarLinea', { accion: 'desconectar', phoneNumberId: el.dataset.id }); toast(r.ok ? 'Número desconectado' : r.texto, !r.ok); },
   'eq-invitar': invitar, 'eq-revocar': async el => { await nref().collection('invitaciones').doc(el.dataset.id).delete(); renderEquipo(); },
   'eq-quitar': async el => { if (confirm('¿Quitar a este agente? Pierde el acceso.')) { await db.collection('usuarios').doc(el.dataset.id).delete(); renderEquipo(); } },
-  'bk-ahora': () => generarBackup(false), 'bk-restaurar': () => $('bk-file').click(), 'pr-cargar': cargarPractica, 'pr-quitar': quitarPractica,
+  'push-on': activarPush, 'push-off': desactivarPush, 'bk-ahora': () => generarBackup(false), 'bk-restaurar': () => $('bk-file').click(), 'pr-cargar': cargarPractica, 'pr-quitar': quitarPractica,
   'adm-dias': el => admDias(el.dataset.id, +el.dataset.v),
   'adm-cliente': async el => { await db.collection('negocios').doc(el.dataset.id).update({ demoHasta: null }); toast('Pasó a cliente'); renderAdmin(); },
   'adm-envios': async el => { await db.collection('negocios').doc(el.dataset.id).update({ 'features.limiteEnviosMes': FV.increment(500) }); toast('+500 envíos'); renderAdmin(); }

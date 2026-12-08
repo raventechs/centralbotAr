@@ -1,4 +1,4 @@
-/* CentralbotAr — webhook de WhatsApp — v1.0 — 2026-11-17
+/* CentralbotAr — webhook de WhatsApp — v1.1 — 2026-12-08
    Cambios v1.0 (sobre v0.2):
    - Valida la firma de Meta (X-Hub-Signature-256) con META_APP_SECRET (o el secreto propio de la línea). Sin firma válida no se procesa nada.
    - El token de WhatsApp vive en negocios/{id}/secretos/{phoneNumberId} (solo lo lee el servidor). La conexión vieja (negocio.whatsapp) sigue funcionando como respaldo.
@@ -7,7 +7,8 @@
    - Evita duplicados (Meta reintenta) usando el id del mensaje; procesa todos los mensajes del lote, no solo el primero.
    - Estados de entrega de campañas (enviado/entregado/leído/fallido).
    - Contador mensual que se reinicia solo; modelo de IA configurable (CLAUDE_MODEL).
-   PENDIENTE: aviso push al dueño cuando una conversación se deriva; descarga de imágenes/audios. */
+   v1.1: aviso push al equipo cuando una conversación necesita a una persona (derivada o pendiente), una sola vez por cambio de estado.
+   PENDIENTE: descarga de imágenes/audios. */
 const C = require("./_lib/common");
 
 const RE_BAJA = /^\s*(stop|baja|bajá|cancelar|no quiero( recibir)?|desuscribir(me)?|dejar de recibir|no me escriban|no me envíes|no me envies)\b/i;
@@ -152,12 +153,14 @@ async function procesarMensaje(db, linea, value, msg) {
 
   if (!esTexto) {   // imágenes, audios, etc.: lo atiende una persona
     await convRef.set({ estado: "pendiente_humano" }, { merge: true });
+    await avisarSiCorresponde(linea, convRef, previo, "pendiente_humano", nombre, "Te mandó " + msg.type + " (hay que atenderlo a mano)", false);
     return;
   }
   const cupo = await C.reservarContador(linea.negRef, "mensajesEsteMes", 1, C.LIMITES.limiteMensajesMes);
   if (cupo.reservado < 1) {
     console.warn("Negocio", linea.negocioId, "alcanzó su límite mensual de respuestas del bot");
     await convRef.set({ estado: "pendiente_humano" }, { merge: true });
+    await avisarSiCorresponde(linea, convRef, previo, "pendiente_humano", nombre, texto, false);
     return;
   }
 
@@ -168,12 +171,24 @@ async function procesarMensaje(db, linea, value, msg) {
   if (dentro && ia.tipo !== "faq") {
     await C.devolverContador(linea.negRef, "mensajesEsteMes", 1);
     await convRef.set({ estado: "pendiente_humano" }, { merge: true });
+    await avisarSiCorresponde(linea, convRef, previo, "pendiente_humano", nombre, texto, !!ia.urgente);
     return;
   }
   const r = await responder(linea, convRef, tel, ia.respuesta, "bot");
   const estado = ia.derivar ? "derivado" : "respondido_auto";
   await convRef.set({ estado, urgente: !!ia.urgente, motivoDerivacion: ia.derivar ? (ia.motivo || "") : C.admin.firestore.FieldValue.delete() }, { merge: true });
   if (!r.ok) await convRef.set({ errorEnvio: String(r.error || "") }, { merge: true });
+  if (ia.derivar) await avisarSiCorresponde(linea, convRef, previo, "derivado", nombre, texto, !!ia.urgente);
+}
+
+// Avisa al equipo SOLO cuando la conversación pasa a necesitar a una persona (no en cada mensaje): así no hay spam.
+async function avisarSiCorresponde(linea, convRef, previo, nuevoEstado, nombre, texto, urgente) {
+  const antes = previo && previo.estado;
+  if (antes === nuevoEstado || (antes === "derivado" && nuevoEstado === "pendiente_humano")) return;
+  await C.avisarEquipo(linea.negRef, {
+    titulo: (urgente ? "🚨 URGENTE · " : "🙋 ") + (nombre || "Cliente"),
+    cuerpo: String(texto || "").slice(0, 140), convId: convRef.id, urgente,
+  });
 }
 
 async function responder(linea, convRef, tel, texto, autor) {
