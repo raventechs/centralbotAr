@@ -1,4 +1,4 @@
-/* CentralbotAr — webhook de WhatsApp — v1.1 — 2026-12-08
+/* CentralbotAr — webhook de WhatsApp — v1.2 — 2026-12-09
    Cambios v1.0 (sobre v0.2):
    - Valida la firma de Meta (X-Hub-Signature-256) con META_APP_SECRET (o el secreto propio de la línea). Sin firma válida no se procesa nada.
    - El token de WhatsApp vive en negocios/{id}/secretos/{phoneNumberId} (solo lo lee el servidor). La conexión vieja (negocio.whatsapp) sigue funcionando como respaldo.
@@ -8,6 +8,7 @@
    - Estados de entrega de campañas (enviado/entregado/leído/fallido).
    - Contador mensual que se reinicia solo; modelo de IA configurable (CLAUDE_MODEL).
    v1.1: aviso push al equipo cuando una conversación necesita a una persona (derivada o pendiente), una sola vez por cambio de estado.
+   v1.2: pregunta frecuente EXACTA = respuesta sin IA, sin gastar cupo (se cuenta aparte en faqEsteMes) y aun con el cupo agotado; tope base 500.
    PENDIENTE: descarga de imágenes/audios. */
 const C = require("./_lib/common");
 
@@ -156,6 +157,15 @@ async function procesarMensaje(db, linea, value, msg) {
     await avisarSiCorresponde(linea, convRef, previo, "pendiente_humano", nombre, "Te mandó " + msg.type + " (hay que atenderlo a mano)", false);
     return;
   }
+  // Pregunta frecuente EXACTA: se contesta sin IA, no gasta cupo y sigue funcionando aunque se haya agotado el mes.
+  const faqExacta = buscarFaqExacta(neg.faqs, texto);
+  if (faqExacta) {
+    const rf = await responder(linea, convRef, tel, faqExacta.respuesta, "bot");
+    await convRef.set({ estado: "respondido_auto", urgente: false, motivoDerivacion: C.admin.firestore.FieldValue.delete() }, { merge: true });
+    if (!rf.ok) await convRef.set({ errorEnvio: String(rf.error || "") }, { merge: true });
+    await C.sumarFaq(linea.negRef);
+    return;
+  }
   const cupo = await C.reservarContador(linea.negRef, "mensajesEsteMes", 1, C.LIMITES.limiteMensajesMes);
   if (cupo.reservado < 1) {
     console.warn("Negocio", linea.negocioId, "alcanzó su límite mensual de respuestas del bot");
@@ -189,6 +199,19 @@ async function avisarSiCorresponde(linea, convRef, previo, nuevoEstado, nombre, 
     titulo: (urgente ? "🚨 URGENTE · " : "🙋 ") + (nombre || "Cliente"),
     cuerpo: String(texto || "").slice(0, 140), convId: convRef.id, urgente,
   });
+}
+
+function normalizar(t) { return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ ]+/g, " ").replace(/\s+/g, " ").trim(); }
+// Coincide si el mensaje es la pregunta frecuente (o la contiene casi sola). Conservador a propósito: ante la duda, que decida la IA.
+function buscarFaqExacta(faqs, texto) {
+  const m = normalizar(texto);
+  if (!m || !Array.isArray(faqs)) return null;
+  for (const f of faqs) {
+    const q = normalizar(f && f.pregunta);
+    if (!q || q.length < 6 || !f.respuesta) continue;
+    if (m === q || (m.includes(q) && m.length <= q.length + 25)) return f;
+  }
+  return null;
 }
 
 async function responder(linea, convRef, tel, texto, autor) {
@@ -255,4 +278,4 @@ function parsearIA(t) {
   } catch (e) { return fallback; }
 }
 
-exports._test = { parsearIA, textoDe, RE_BAJA, RE_ALTA };
+exports._test = { buscarFaqExacta, normalizar, parsearIA, textoDe, RE_BAJA, RE_ALTA };

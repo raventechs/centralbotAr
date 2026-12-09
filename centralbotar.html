@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  CENTRALBOTAR — v1.1
-  Fecha de esta versión: 2026-12-08
+  CENTRALBOTAR — v1.2
+  Fecha de esta versión: 2026-12-09
+  v1.2: tope base de 500 respuestas del bot por mes (antes 200); las preguntas frecuentes exactas se contestan sin IA, no gastan cupo y se cuentan aparte;
+        menú admin: botón «+500 respuestas». No cambia reglas ni borra datos (las cuentas que ya tienen su tope guardado lo conservan hasta que toques el botón).
   v1.1: aviso push al celular del dueño y los agentes cuando una conversación necesita a una persona (derivada, urgente o pendiente).
         Se activa con un botón en Configuración; al tocar el aviso abre ese chat. No cambia reglas ni datos.
   v1.0: reescritura completa sobre el estándar RavenTechs de 12 puntos.
@@ -557,7 +559,7 @@ const VAPID_KEY = 'BBcs5KLmJz_VKqNOfTrTRk6zEnLRTGdj8ozAGmtGz3LzrtywnM2Zc2F1HGbr2
 const WA_ACTIVAR = '';   // WhatsApp del dueño para el botón «Activar mi cuenta» (con código de país, ej. 5491155551234). Vacío = el botón no se muestra.
 const FN = 'https://magnificent-jalebi-8408d5.netlify.app/.netlify/functions';
 const DIAS_PRUEBA = 14;
-const DEF = { limiteMensajesMes: 200, limiteEnviosMes: 30 };
+const DEF = { limiteMensajesMes: 500, limiteEnviosMes: 30 };
 const firebaseConfig = {
   apiKey: "AIzaSyAuqaY4zgJPCXNRnlP-cXxi7tQyRWVfQ9w",
   authDomain: "centralbotar.firebaseapp.com",
@@ -1199,7 +1201,7 @@ async function invitar() { const code = codigoAzar(16); await nref().collection(
 // ============================================================ CONFIGURACIÓN ============================================================
 function barraUso(etq, u, l) { const p = l ? Math.min(100, Math.round(u / l * 100)) : 0; return `<div style="margin-bottom:12px"><b style="font-size:13px">${etq}</b><div class="barra"><i class="${p >= 100 ? 'red' : p >= 80 ? 'warn' : ''}" style="width:${p}%"></i></div><span class="muted">${u} de ${l} (${p}%)</span></div>`; }
 function renderConfig() {
-  $('cfg-uso').innerHTML = S.esOwner ? barraUso('Respuestas del bot', usado('mensajesEsteMes'), limite('limiteMensajesMes')) + barraUso('Envíos de campañas', usado('enviosEsteMes'), limite('limiteEnviosMes')) + '<p class="muted">Los contadores se reinician solos el día 1 de cada mes. Si necesitás más, pedilo desde tu plan.</p>' : '<p class="muted">Solo el dueño ve el uso del plan.</p>';
+  $('cfg-uso').innerHTML = S.esOwner ? barraUso('Respuestas del bot', usado('mensajesEsteMes'), limite('limiteMensajesMes')) + barraUso('Envíos de campañas', usado('enviosEsteMes'), limite('limiteEnviosMes')) + '<p class="muted">Preguntas frecuentes contestadas gratis este mes: <b>' + usado('faqEsteMes') + '</b> (no gastan tu tope).</p><p class="muted">Los contadores se reinician solos el día 1 de cada mes. Si necesitás más, pedilo desde tu plan.</p>' : '<p class="muted">Solo el dueño ve el uso del plan.</p>';
   pintarPush();
   const u = (function () { try { return localStorage.getItem('centralbotar-ultimo-backup'); } catch (e) { return null; } })(); if (u) $('ultimoBackupFecha').textContent = u;
 }
@@ -1329,7 +1331,7 @@ async function renderAdmin() {
       const est = n.banned ? '<span class="tag red">Pausada</span>' : dm === null ? '<span class="tag">Cliente</span>' : dias === undefined || dias === null ? '<span class="tag gris">Sin prueba</span>' : dias < 0 ? '<span class="tag red">Prueba vencida</span>' : `<span class="tag warn">Prueba: ${dias} día(s)</span>`;
       const mes = n.mesClave === mesActual();
       return `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(n.nombreNegocio || '(sin nombre)')}</b>${est}</div><div class="muted">${esc(f.email)} · Bot ${mes ? (n.mensajesEsteMes || 0) : 0}/${n.features && n.features.limiteMensajesMes != null ? n.features.limiteMensajesMes : DEF.limiteMensajesMes} · Envíos ${mes ? (n.enviosEsteMes || 0) : 0}/${n.features && n.features.limiteEnviosMes != null ? n.features.limiteEnviosMes : DEF.limiteEnviosMes}</div>
-      <div class="row" style="margin-top:8px"><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="7" ${dm === null ? 'disabled' : ''}>+7 días</button><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="30" ${dm === null ? 'disabled' : ''}>+30 días</button><button class="btn-sm gold" data-act="adm-cliente" data-id="${esc(f.id)}" ${dm === null ? 'disabled' : ''}>Pasar a cliente</button><button class="btn-sm outline" data-act="adm-envios" data-id="${esc(f.id)}">+500 envíos</button></div></div>`; }).join('') || '<div class="vacio">No hay negocios.</div>';
+      <div class="row" style="margin-top:8px"><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="7" ${dm === null ? 'disabled' : ''}>+7 días</button><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="30" ${dm === null ? 'disabled' : ''}>+30 días</button><button class="btn-sm gold" data-act="adm-cliente" data-id="${esc(f.id)}" ${dm === null ? 'disabled' : ''}>Pasar a cliente</button><button class="btn-sm outline" data-act="adm-resp" data-id="${esc(f.id)}">+500 respuestas</button><button class="btn-sm outline" data-act="adm-envios" data-id="${esc(f.id)}">+500 envíos</button></div></div>`; }).join('') || '<div class="vacio">No hay negocios.</div>';
   } catch (e) { cont.innerHTML = '<div class="vacio">Sin permiso o error: ' + esc(e.code || e.message) + '</div>'; }
 }
 async function admDias(id, dias) {
@@ -1360,6 +1362,7 @@ const ACT = {
   'push-on': activarPush, 'push-off': desactivarPush, 'bk-ahora': () => generarBackup(false), 'bk-restaurar': () => $('bk-file').click(), 'pr-cargar': cargarPractica, 'pr-quitar': quitarPractica,
   'adm-dias': el => admDias(el.dataset.id, +el.dataset.v),
   'adm-cliente': async el => { await db.collection('negocios').doc(el.dataset.id).update({ demoHasta: null }); toast('Pasó a cliente'); renderAdmin(); },
+  'adm-resp': async el => { const r = db.collection('negocios').doc(el.dataset.id), n = (await r.get()).data() || {}, cur = n.features && n.features.limiteMensajesMes != null ? n.features.limiteMensajesMes : DEF.limiteMensajesMes; await r.update({ 'features.limiteMensajesMes': cur + 500 }); toast('+500 respuestas'); renderAdmin(); },
   'adm-envios': async el => { await db.collection('negocios').doc(el.dataset.id).update({ 'features.limiteEnviosMes': FV.increment(500) }); toast('+500 envíos'); renderAdmin(); }
 };
 document.addEventListener('click', e => {

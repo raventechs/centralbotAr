@@ -90,7 +90,7 @@ function sembrarNegocio(extra = {}) {
   console.log("• webhook bot");
   sembrarNegocio();   // sin horario: bot atiende todo
   iaRespuesta = '{"tipo":"faq","derivar":false,"urgente":false,"respuesta":"Atendemos de 9 a 18"}';
-  r = await webhook.handler(evWebhook(payloadMsg("m1", "¿horario?")));
+  r = await webhook.handler(evWebhook(payloadMsg("m1", "hola, ¿abren mañana?")));
   check(r.statusCode === 200, "mensaje válido responde 200");
   let conv = F.read("negocios/n1/conversaciones/111_5491155551111");
   check(conv && conv.estado === "respondido_auto" && conv.telefono === "5491155551111", "crea conversación y la marca respondida");
@@ -98,7 +98,7 @@ function sembrarNegocio(extra = {}) {
   check(F.read("negocios/n1/contactos/5491155551111").consentimiento.estado === "si", "quien escribe primero queda con consentimiento");
   check(F.read("negocios/n1").mensajesEsteMes === 1 && F.read("negocios/n1").mesClave, "cuenta el mensaje y fija el mes");
   // duplicado
-  await webhook.handler(evWebhook(payloadMsg("m1", "¿horario?")));
+  await webhook.handler(evWebhook(payloadMsg("m1", "hola, ¿abren mañana?")));
   check(enviados.length === 1, "el mismo mensaje reenviado por Meta no se contesta dos veces");
 
   // derivación urgente fuera de horario
@@ -335,6 +335,22 @@ function sembrarNegocio(extra = {}) {
   r = await regPush.handler(ev({ negocioId: "n1", token: TOKA, accion: "baja" }, "tok:u1:a@a.com"));
   check(r.statusCode === 200 && ![...require("./fakeFirebase").store.keys()].some(k => k.startsWith("negocios/n1/pushTokens/")), "desactivar quita el celular");
   Date.now = antes;
+
+  // v1.2: pregunta frecuente exacta = sin IA, sin gastar cupo, aun con el cupo agotado
+  console.log("• faq exacta sin IA");
+  let llamadasIA = 0; const antesIA = iaRespuesta;
+  sembrarNegocio({ features: { limiteMensajesMes: 0, limiteEnviosMes: 30 } });
+  iaRespuesta = () => { llamadasIA++; return '{"tipo":"otro","derivar":true,"urgente":false,"respuesta":"x"}'; };
+  await webhook.handler(evWebhook(payloadMsg("f1", "¿Horario?")));
+  check(llamadasIA === 0 && enviados.length === 1 && enviados[0].text.body === "9 a 18", "FAQ exacta: responde sin llamar a la IA");
+  check(F.read("negocios/n1").mensajesEsteMes === 0 && F.read("negocios/n1").faqEsteMes === 1, "FAQ exacta: no gasta cupo y se cuenta aparte");
+  check(F.read("negocios/n1/conversaciones/111_5491155551111").estado === "respondido_auto", "FAQ exacta: deja la conversación como respondida");
+  await webhook.handler(evWebhook(payloadMsg("f2", "cual es el horario hoy")));
+  check(llamadasIA === 0 && F.read("negocios/n1").faqEsteMes === 2, "FAQ contenida casi sola también cuenta");
+  await webhook.handler(evWebhook(payloadMsg("f3", "quiero un presupuesto para 8 cámaras y saber el horario de la visita técnica")));
+  check(llamadasIA === 0 && F.read("negocios/n1").faqEsteMes === 2 && enviados.length === 2, "mensaje largo con otro tema NO se contesta como FAQ (cupo agotado: queda para una persona)");
+  iaRespuesta = antesIA;
+  check(require("../netlify/functions/_lib/common").LIMITES.limiteMensajesMes === 500, "tope base de respuestas: 500");
 
   console.log(`\n${okN} verificaciones OK, ${malN} fallas`);
   process.exit(malN ? 1 : 0);

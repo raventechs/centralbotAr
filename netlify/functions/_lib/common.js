@@ -8,7 +8,7 @@ const ADMIN_EMAIL = "rgaraventa@gmail.com";
 const GRAPH = "https://graph.facebook.com/v21.0";
 
 // Límites por defecto (si el negocio no tiene los suyos en features)
-const LIMITES = { limiteMensajesMes: 200, limiteEnviosMes: 30 };
+const LIMITES = { limiteMensajesMes: 500, limiteEnviosMes: 30 };
 
 function init() {
   if (!admin.apps.length) {
@@ -82,8 +82,8 @@ async function reservarContador(negRef, campo, cantidad, limiteDefault) {
     const s = await tx.get(negRef);
     const n = s.data() || {};
     const mes = mesClave();
-    let mensajes = n.mensajesEsteMes || 0, envios = n.enviosEsteMes || 0;
-    if (n.mesClave !== mes) { mensajes = 0; envios = 0; }
+    let mensajes = n.mensajesEsteMes || 0, envios = n.enviosEsteMes || 0, faqs = n.faqEsteMes || 0;
+    if (n.mesClave !== mes) { mensajes = 0; envios = 0; faqs = 0; }
     const limiteCampo = campo === "mensajesEsteMes" ? "limiteMensajesMes" : "limiteEnviosMes";
     const limite = (n.features && n.features[limiteCampo]) != null ? n.features[limiteCampo] : limiteDefault;
     const actual = campo === "mensajesEsteMes" ? mensajes : envios;
@@ -91,9 +91,19 @@ async function reservarContador(negRef, campo, cantidad, limiteDefault) {
     const reservado = Math.min(cantidad, disponible);
     const nuevo = actual + reservado;
     const upd = { mesClave: mes, mensajesEsteMes: mensajes, enviosEsteMes: envios };
+    if (faqs || n.faqEsteMes !== undefined) upd.faqEsteMes = faqs;
     upd[campo] = nuevo;
     tx.update(negRef, upd);
     return { reservado, disponible, limite, usado: nuevo };
+  });
+}
+// Cuenta (aparte, sin gastar cupo) las respuestas dadas por pregunta frecuente exacta. Reinicia solo al cambiar de mes.
+async function sumarFaq(negRef) {
+  const db = admin.firestore();
+  return db.runTransaction(async tx => {
+    const s = await tx.get(negRef), n = s.data() || {}, mes = mesClave();
+    const mismo = n.mesClave === mes;
+    tx.update(negRef, { mesClave: mes, mensajesEsteMes: mismo ? (n.mensajesEsteMes || 0) : 0, enviosEsteMes: mismo ? (n.enviosEsteMes || 0) : 0, faqEsteMes: (mismo ? (n.faqEsteMes || 0) : 0) + 1 });
   });
 }
 async function devolverContador(negRef, campo, cantidad) {
@@ -185,6 +195,6 @@ function limpiarTelefono(t) { return String(t || "").replace(/\D/g, ""); }
 
 module.exports = {
   admin, init, TZ, ADMIN_EMAIL, LIMITES, corsHeaders, resp, verificarUsuario, partesAR, mesClave, enHorario,
-  reservarContador, devolverContador, enviarTexto, enviarPlantilla, graphPost, firmaValida,
+  reservarContador, devolverContador, sumarFaq, enviarTexto, enviarPlantilla, graphPost, firmaValida,
   buscarLineaPorPhone, cargarLinea, limpiarTelefono, avisarEquipo,
 };
