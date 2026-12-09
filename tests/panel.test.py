@@ -70,9 +70,9 @@ with sync_playwright() as p:
     check(pg.is_visible('#screen-bloqueo'), 'prueba vencida muestra pantalla de bloqueo')
     pg.evaluate("window.__store['negocios/owner1'].demoHasta = null"); pg.evaluate("db.collection('negocios').doc('owner1').update({nombreNegocio:'y'})"); pg.wait_for_timeout(500)
     check(not pg.is_visible('#screen-bloqueo'), 'pasar a cliente desbloquea')
-    # avisos push: sin clave VAPID el botón no se muestra; con clave y navegador sin soporte, explica y no rompe
+    # avisos push: con la clave cargada se muestra la tarjeta
     pg.evaluate("showPage('config')"); pg.wait_for_timeout(200)
-    check(pg.evaluate("document.getElementById('cfg-push').classList.contains('hidden')"), 'sin clave VAPID cargada, la tarjeta de avisos está oculta')
+    check(not pg.evaluate("document.getElementById('cfg-push').classList.contains('hidden')") and len(pg.evaluate('VAPID_KEY'))==87, 'con la clave VAPID cargada, la tarjeta de avisos se muestra')
     pg.evaluate("window.VAPID_TEST=1"); 
     check(pg.evaluate("typeof activarPush==='function' && typeof desactivarPush==='function' && typeof abrirDesdeAviso==='function'"), 'funciones de avisos presentes')
     pg.evaluate("S.convs=[{id:'c_x',nombre:'Ana',estado:'derivado'}]; abrirDesdeAviso('c_x')"); pg.wait_for_timeout(400)
