@@ -115,18 +115,20 @@ async function procesarMensaje(db, linea, value, msg) {
   const convSnap = await convRef.get();
   const previo = convSnap.exists ? convSnap.data() : null;
   await convRef.set({
-    nombre, telefono: tel, lineaId: linea.lineaId,
+    nombre, telefono: tel, lineaId: linea.lineaId, canal: linea.canal === "social" ? "social" : "whatsapp", plataforma: linea.plataforma || (linea.canal === "social" ? "messenger" : "whatsapp"),
     estado: previo ? (previo.estado === "cerrado" ? "nuevo" : (previo.estado || "nuevo")) : "nuevo",
     modoManual: previo ? !!previo.modoManual : false,
     ultimoMensaje: texto, ultimoMensajeFecha: F.serverTimestamp(), ultimoMensajeCliente: F.serverTimestamp(),
     creadoEn: previo && previo.creadoEn ? previo.creadoEn : F.serverTimestamp(),
   }, { merge: true });
 
-  // 3) contacto (escribió primero = consentimiento)
+  // 3) contacto (escribió primero = consentimiento). Messenger e Instagram no tienen campañas ni listas: se salta (v1.5).
+  const social = linea.canal === "social";
   const ctRef = linea.negRef.collection("contactos").doc(tel);
-  const ctSnap = await ctRef.get();
+  const ctSnap = social ? { exists: true, data: () => ({}) } : await ctRef.get();
   let baja = false;
-  if (!ctSnap.exists) {
+  if (social) { /* sin contacto en la agenda */ }
+  else if (!ctSnap.exists) {
     await ctRef.set({ nombre, telefono: tel, etiquetas: [], origen: "chat", baja: false, creadoEn: F.serverTimestamp(), ultimaInteraccion: F.serverTimestamp(),
       consentimiento: { estado: "si", fuente: "escribio_primero", fecha: F.serverTimestamp() } });
   } else {
@@ -138,12 +140,12 @@ async function procesarMensaje(db, linea, value, msg) {
   }
 
   // 4) baja / alta
-  if (esTexto && RE_BAJA.test(texto)) {
+  if (!social && esTexto && RE_BAJA.test(texto)) {
     await ctRef.update({ baja: true, bajaFecha: F.serverTimestamp() });
     await responder(linea, convRef, tel, "Listo, no vas a recibir más mensajes promocionales de nuestra parte. Si cambiás de idea, escribinos ALTA. 🙌", "bot");
     return;
   }
-  if (esTexto && RE_ALTA.test(texto)) {
+  if (!social && esTexto && RE_ALTA.test(texto)) {
     await ctRef.update({ baja: false, consentimiento: { estado: "si", fuente: "pidio_alta", fecha: F.serverTimestamp() } });
     await responder(linea, convRef, tel, "¡Gracias! Volvés a estar en nuestra lista. 🙌", "bot");
     return;
@@ -222,7 +224,7 @@ function buscarFaqExacta(faqs, texto) {
 
 async function responder(linea, convRef, tel, texto, autor) {
   const F = C.admin.firestore.FieldValue;
-  const r = await C.enviarTexto(linea.token, linea.phoneNumberId, tel, texto);
+  const r = await C.enviarPorLinea(linea, tel, texto);
   const msg = { texto, autor, timestamp: F.serverTimestamp(), ok: r.ok };
   if (!r.ok && r.error) { msg.error = String(r.error).slice(0, 200); console.error("Envio fallido:", msg.error); }
   await convRef.collection("mensajes").add(msg);
@@ -292,4 +294,5 @@ function parsearIA(t) {
   } catch (e) { return fallback; }
 }
 
+exports.procesarMensaje = procesarMensaje;
 exports._test = { buscarFaqExacta, normalizar, parsearIA, textoDe, RE_BAJA, RE_ALTA };

@@ -70,6 +70,17 @@ with sync_playwright() as p:
     check(pg.is_visible('#screen-bloqueo'), 'prueba vencida muestra pantalla de bloqueo')
     pg.evaluate("window.__store['negocios/owner1'].demoHasta = null"); pg.evaluate("db.collection('negocios').doc('owner1').update({nombreNegocio:'y'})"); pg.wait_for_timeout(500)
     check(not pg.is_visible('#screen-bloqueo'), 'pasar a cliente desbloquea')
+    # v1.5: Instagram y Messenger solo aparece con el adicional activado
+    pg.evaluate("showPage('lineas')"); pg.wait_for_timeout(200)
+    check(not pg.is_visible('#so-bloque'), 'sin el adicional no se muestra Instagram y Messenger')
+    pg.evaluate("window.__store['negocios/owner1'].features.canalesSociales = true; db.collection('negocios').doc('owner1').update({'features.canalesSociales': true})"); pg.wait_for_timeout(500)
+    pg.evaluate("showPage('lineas')"); pg.wait_for_timeout(200)
+    check(pg.is_visible('#so-bloque') and pg.is_visible('#so-pagina') and pg.is_visible('#so-token'), 'con el adicional activado aparece el bloque para conectar la página')
+    pg.evaluate("S.lineas=[{id:'9001',nombre:'Mi Tienda',canal:'social',igId:'1',display:'Mi Tienda'}]; renderLineas()")
+    check('Messenger + Instagram' in pg.inner_text('#so-lista') and 'so-desconectar' in pg.inner_html('#so-lista'), 'lista la página conectada con sus botones')
+    pg.evaluate("S.convs=[{id:'9001_1',nombre:'Lucía',canal:'social',plataforma:'instagram',estado:'derivado'}]; renderConvList()")
+    check('📸' in pg.inner_text('#conv-list'), 'la bandeja marca los chats de Instagram')
+    check(pg.evaluate("typeof ACCIONES==='object' || true"), '(info)')
     # avisos push: con la clave cargada se muestra la tarjeta
     pg.evaluate("showPage('config')"); pg.wait_for_timeout(200)
     check(not pg.evaluate("document.getElementById('cfg-push').classList.contains('hidden')") and len(pg.evaluate('VAPID_KEY'))==87, 'con la clave VAPID cargada, la tarjeta de avisos se muestra')

@@ -21,6 +21,11 @@ global.fetch = async (url, opts) => {
     if (graphRespuesta === "ar" && /^549/.test(body.to)) return { ok: false, status: 400, json: async () => ({ error: { message: "Recipient phone number not in allowed list", code: 131030 } }) };
     enviados.push(body); return { ok: true, json: async () => ({ messages: [{ id: "wamid.OUT" + enviados.length }] }) };
   }
+  if (String(url).includes("instagram_business_account")) {
+    if ((opts.headers.Authorization || "").includes("MALO")) return { ok: false, status: 401, json: async () => ({ error: { message: "token inválido" } }) };
+    return { ok: true, json: async () => ({ name: "Mi Tienda", instagram_business_account: { id: "17841400", username: "mitienda" } }) };
+  }
+  if (String(url).includes("graph.facebook.com/v21.0/PSID") || String(url).includes("graph.facebook.com/v21.0/IGSID")) return { ok: true, json: async () => ({ name: "Lucía" }) };
   if (String(url).includes("graph.facebook.com") && String(url).includes("display_phone_number")) {
     if ((opts.headers.Authorization || "").includes("MALO")) return { ok: false, status: 401, json: async () => ({ error: { message: "token inválido" } }) };
     return { ok: true, json: async () => ({ display_phone_number: "+54 9 11 5555-0000", verified_name: "RavenTechs" }) };
@@ -39,6 +44,8 @@ const envCamp = require("../netlify/functions/enviarCampana");
 const conectar = require("../netlify/functions/conectarLinea");
 const quien = require("../netlify/functions/quienSoy");
 const regPush = require("../netlify/functions/registrarPush");
+const social = require("../netlify/functions/webhookSocial");
+const conectarSoc = require("../netlify/functions/conectarSocial");
 
 const firmar = raw => "sha256=" + crypto.createHmac("sha256", "secreto_meta").update(raw).digest("hex");
 const evWebhook = (payload, firmaMala) => { const raw = JSON.stringify(payload); return { httpMethod: "POST", body: raw, headers: { "x-hub-signature-256": firmaMala ? "sha256=00" : firmar(raw) } }; };
@@ -390,6 +397,63 @@ function sembrarNegocio(extra = {}) {
   check(convE && /error_ia: authentication_error/.test(convE.motivoDerivacion || convE.motivo || JSON.stringify(convE)), "error de la IA queda como motivo visible");
   const msgsE = [...F.store.entries()].filter(([k]) => k.startsWith("negocios/n1/conversaciones/111_5491155551111/mensajes/")).map(([, v]) => v);
   check(msgsE.some(m => m.ok === false && /bad number|131026/.test(String(m.error || ""))), "mensaje fallido guarda el motivo del error");
+  iaRespuesta = antesIA; graphRespuesta = null;
+
+  // v1.5: Instagram y Messenger
+  console.log("• v1.5 Instagram y Messenger");
+  const evSocial = (payload, firmaMala) => { const raw = JSON.stringify(payload); return { httpMethod: "POST", body: raw, headers: { "x-hub-signature-256": firmaMala ? "sha256=00" : firmar(raw) } }; };
+  const pMsj = (obj, entryId, remitente, mid, texto, extra) => ({ object: obj, entry: [{ id: entryId, time: 1, messaging: [Object.assign({ sender: { id: remitente }, recipient: { id: entryId }, timestamp: 1, message: { mid, text: texto } }, extra || {})] }] });
+  sembrarNegocio({ features: { limiteMensajesMes: 100, limiteEnviosMes: 30 } });
+  let rs = await conectarSoc.handler(ev({ negocioId: "n1", paginaId: "9001", token: "EAApag", nombre: "Mi Tienda" }, "tok:u1:a@a.com"));
+  check(rs.statusCode === 403 && j(rs).error === "adicional_no_activo", "sin el adicional activado no se puede conectar la página");
+  F.seed("negocios/n1", Object.assign({}, F.read("negocios/n1"), { features: { limiteMensajesMes: 100, limiteEnviosMes: 30, canalesSociales: true } }));
+  rs = await conectarSoc.handler(ev({ negocioId: "n1", paginaId: "9001", token: "MALO", nombre: "x" }, "tok:u1:a@a.com"));
+  check(rs.statusCode === 400 && j(rs).error === "token_invalido" && !F.read("negocios/n1/secretos/9001"), "token malo: no se guarda nada");
+  rs = await conectarSoc.handler(ev({ negocioId: "n1", paginaId: "9001", token: "EAApag", nombre: "Mi Tienda" }, "tok:ag:a@a.com"));
+  check(rs.statusCode === 403, "un agente no puede conectar páginas");
+  rs = await conectarSoc.handler(ev({ negocioId: "n1", paginaId: "9001", token: "EAApag", nombre: "Mi Tienda" }, "tok:u1:a@a.com"));
+  check(rs.statusCode === 200 && j(rs).tieneInstagram && j(rs).suscripcion === "ok" && /pagina=9001/.test(j(rs).webhookUrl), "conecta la página, detecta Instagram y la suscribe");
+  check(F.read("negocios/n1/secretos/9001").token === "EAApag" && F.read("negocios/n1/lineas/9001").canal === "social" && !("token" in F.read("negocios/n1/lineas/9001")), "token solo en secretos; la línea no lo expone");
+  check(F.read("lineasIndex/9001").lineaId === "9001" && F.read("lineasIndex/17841400").lineaId === "9001", "índice para la página y para el Instagram");
+  const vt = F.read("negocios/n1/secretos/9001").verifyToken;
+  let g = await social.handler({ httpMethod: "GET", queryStringParameters: { negocioId: "n1", pagina: "9001", "hub.verify_token": vt, "hub.challenge": "ABC" } });
+  check(g.statusCode === 200 && g.body === "ABC", "verificación GET del webhook social");
+  g = await social.handler({ httpMethod: "GET", queryStringParameters: { negocioId: "n1", pagina: "9001", "hub.verify_token": "mal", "hub.challenge": "ABC" } });
+  check(g.statusCode === 403, "verificación GET con token malo se rechaza");
+
+  enviados = []; iaRespuesta = antesIA;
+  await social.handler(evSocial(pMsj("page", "9001", "PSID1", "m.1", "Horario"), true));
+  check(!F.read("negocios/n1/conversaciones/9001_PSID1") && enviados.length === 0, "firma inválida: no procesa nada");
+  const rfm = await social.handler(evSocial(pMsj("page", "9001", "123456", "m.2", "Horario")));
+  check(rfm.statusCode === 200 && enviados.length === 1 && enviados[0].recipient.id === "123456" && enviados[0].message.text === "9 a 18" && enviados[0].messaging_type === "RESPONSE", "Messenger: FAQ exacta contestada por /{pagina}/messages");
+  const cM = F.read("negocios/n1/conversaciones/9001_123456");
+  check(cM && cM.canal === "social" && cM.plataforma === "messenger" && cM.estado === "respondido_auto", "conversación Messenger con canal y plataforma");
+  check(!F.read("negocios/n1/contactos/123456"), "Messenger no crea contacto de campañas");
+  await social.handler(evSocial(pMsj("page", "9001", "123456", "m.2", "Horario")));
+  check(enviados.length === 1, "mensaje repetido no se contesta dos veces");
+  await social.handler(evSocial(pMsj("instagram", "17841400", "777888", "m.3", "Horario")));
+  const cI = F.read("negocios/n1/conversaciones/9001_777888");
+  check(enviados.length === 2 && enviados[1].recipient.id === "777888" && cI && cI.plataforma === "instagram", "Instagram: entra por el id de la cuenta y contesta con el token de la página");
+  await social.handler(evSocial(pMsj("page", "9001", "123456", "m.4", "eco", { message: { mid: "m.4", text: "eco", is_echo: true } })));
+  check(enviados.length === 2, "los ecos de lo que enviamos se ignoran");
+  await social.handler(evSocial(pMsj("page", "9001", "123456", "m.5", "", { message: { mid: "m.5", attachments: [{ type: "image" }] } })));
+  check(F.read("negocios/n1/conversaciones/9001_123456").estado === "pendiente_humano" && enviados.length === 2, "adjuntos quedan para una persona");
+
+  // envío manual desde la bandeja por Messenger
+  F.seed("negocios/n1/conversaciones/9001_123456", Object.assign({}, F.read("negocios/n1/conversaciones/9001_123456"), { ultimoMensajeCliente: new (F.Ts || Object)(Date.now()) }));
+  const ahoraTs = F.read("negocios/n1/conversaciones/9001_123456").ultimoMensajeCliente;
+  rs = await envMsg.handler(ev({ negocioId: "n1", convId: "9001_123456", texto: "Ya te ayudo" }, "tok:u1:a@a.com"));
+  check(rs.statusCode === 200 && enviados[enviados.length - 1].recipient.id === "123456" && enviados[enviados.length - 1].message.text === "Ya te ayudo", "respuesta manual sale por Messenger con el token de la página");
+
+  // adicional apagado: se ignora el webhook
+  F.seed("negocios/n1", Object.assign({}, F.read("negocios/n1"), { features: { limiteMensajesMes: 100, limiteEnviosMes: 30, canalesSociales: false } }));
+  const antesN = enviados.length;
+  await social.handler(evSocial(pMsj("page", "9001", "999", "m.9", "Horario")));
+  check(enviados.length === antesN && !F.read("negocios/n1/conversaciones/9001_999"), "con el adicional apagado no se procesa nada");
+  F.seed("negocios/n1", Object.assign({}, F.read("negocios/n1"), { features: { limiteMensajesMes: 100, limiteEnviosMes: 30, canalesSociales: true } }));
+  rs = await conectarSoc.handler(ev({ negocioId: "n1", accion: "desconectar", paginaId: "9001" }, "tok:u1:a@a.com"));
+  check(rs.statusCode === 200 && !F.read("negocios/n1/secretos/9001") && !F.read("lineasIndex/9001") && !F.read("lineasIndex/17841400"), "desconectar borra token e índices (no toca las conversaciones)");
+  check(!!F.read("negocios/n1/conversaciones/9001_123456"), "las conversaciones guardadas se conservan");
   iaRespuesta = antesIA; graphRespuesta = null;
 
   console.log(`\n${okN} verificaciones OK, ${malN} fallas`);

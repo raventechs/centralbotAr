@@ -28,7 +28,7 @@ exports.handler = async (event) => {
     const linea = await C.cargarLinea(u.negocioId, conv.lineaId || null);
     if (!linea) return C.resp(event, 409, { error: "linea_sin_conectar" });
     const tel = C.limpiarTelefono(conv.telefono || convId.split("_").pop());
-    const r = await C.enviarTexto(linea.token, linea.phoneNumberId, tel, texto);
+    const r = await C.enviarPorLinea(linea, tel, texto);
     if (!r.ok) return C.resp(event, 502, { error: "meta", detalle: String(r.error || "") });
 
     const F = C.admin.firestore.FieldValue;

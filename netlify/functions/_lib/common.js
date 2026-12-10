@@ -144,6 +144,25 @@ async function graphPostUno(token, phoneNumberId, payload) {
 function enviarTexto(token, phoneNumberId, to, texto) {
   return graphPost(token, phoneNumberId, { to, type: "text", text: { body: texto } });
 }
+// v1.5 — Messenger e Instagram (Messenger Platform): mismo token de página y mismo endpoint para los dos canales.
+// El destinatario es el PSID (Messenger) o el IGSID (Instagram) que llegó en el webhook; solo dentro de las 24 h desde su último mensaje.
+async function enviarSocial(token, paginaId, destinatarioId, texto) {
+  try {
+    const r = await fetch(`${GRAPH}/${paginaId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ recipient: { id: String(destinatarioId) }, messaging_type: "RESPONSE", message: { text: String(texto).slice(0, 1900) } }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, error: (j.error && (j.error.message || j.error.code)) || ("http_" + r.status), codigo: j.error && j.error.code };
+    return { ok: true, id: j.message_id };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+}
+// Envía un texto por la línea que corresponda: WhatsApp (teléfono) o página de Facebook/Instagram (id del cliente).
+function enviarPorLinea(linea, destino, texto) {
+  if (linea && linea.canal === "social") return enviarSocial(linea.token, linea.phoneNumberId, destino, texto);
+  return enviarTexto(linea.token, linea.phoneNumberId, destino, texto);
+}
 function enviarPlantilla(token, phoneNumberId, to, nombre, idioma, parametros) {
   const template = { name: nombre, language: { code: idioma || "es_AR" } };
   if (parametros && parametros.length) template.components = [{ type: "body", parameters: parametros.map(t => ({ type: "text", text: String(t).slice(0, 1000) })) }];
@@ -161,7 +180,7 @@ function firmaValida(rawBody, header, secreto) {
 async function buscarLineaPorPhone(phoneNumberId) {
   const db = admin.firestore();
   const idx = await db.collection("lineasIndex").doc(String(phoneNumberId)).get();
-  if (idx.exists) return cargarLinea(idx.data().negocioId, String(phoneNumberId));
+  if (idx.exists) return cargarLinea(idx.data().negocioId, String(idx.data().lineaId || phoneNumberId));
   const q = await db.collection("negocios").where("whatsapp.phoneNumberId", "==", String(phoneNumberId)).limit(1).get();
   if (q.empty) return null;
   const d = q.docs[0], n = d.data();
@@ -177,7 +196,7 @@ async function cargarLinea(negocioId, lineaId) {
     const sec = await negRef.collection("secretos").doc(String(lineaId)).get();
     if (sec.exists) {
       const s = sec.data();
-      return { negocioId, negRef, neg, lineaId: String(lineaId), phoneNumberId: String(lineaId), token: s.token, verifyToken: s.verifyToken, appSecret: s.appSecret || null, legacy: false };
+      return { negocioId, negRef, neg, lineaId: String(lineaId), phoneNumberId: String(lineaId), token: s.token, verifyToken: s.verifyToken, appSecret: s.appSecret || null, legacy: false, canal: s.canal === "social" ? "social" : "whatsapp" };
     }
   }
   // conexión vieja (v0.2) como respaldo
@@ -212,6 +231,6 @@ function limpiarTelefono(t) { return String(t || "").replace(/\D/g, ""); }
 
 module.exports = {
   admin, init, TZ, ADMIN_EMAIL, LIMITES, corsHeaders, resp, verificarUsuario, partesAR, mesClave, enHorario,
-  reservarContador, devolverContador, sumarFaq, enviarTexto, enviarPlantilla, graphPost, firmaValida,
+  reservarContador, devolverContador, sumarFaq, enviarTexto, enviarSocial, enviarPorLinea, enviarPlantilla, graphPost, firmaValida,
   buscarLineaPorPhone, cargarLinea, limpiarTelefono, avisarEquipo, variantesAR,
 };

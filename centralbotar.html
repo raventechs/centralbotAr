@@ -1,8 +1,11 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  CENTRALBOTAR — v1.4
-  Fecha de esta versión: 2026-12-09
+  CENTRALBOTAR — v1.5
+  Fecha de esta versión: 2026-12-10
+  v1.5: Instagram y Messenger como adicional pago. Una conexión por página de Facebook (ID + token, como WhatsApp) atiende Messenger y el Instagram vinculado, con el mismo bot,
+        las mismas preguntas frecuentes, cupo, derivación y avisos. Se activa por cliente con un botón en el menú admin (apagado por defecto). Las conversaciones muestran 💬/📸.
+        No cambia reglas de Firestore ni borra datos.
   v1.4: al conectar un número se puede cargar el ID de la cuenta de WhatsApp (opcional): CentralbotAr suscribe solo la app a esa cuenta, sin pasos manuales en Meta.
         Si falla, el número queda conectado y se muestra el aviso. No cambia reglas ni borra datos.
   v1.3: si un mensaje no se pudo enviar, el panel muestra el motivo que da Meta; el servidor reintenta con el formato de celular argentino (54 área 15) cuando Meta rechaza
@@ -496,6 +499,27 @@ var __rtPWA = (function() {
             </ol>
           </details>
         </div>
+        <div id="so-bloque" class="hidden">
+          <div class="page-title" style="margin-top:22px">Instagram y Messenger</div>
+          <div class="page-sub">Una sola conexión por página de Facebook sirve para Messenger y para el Instagram vinculado a esa página. El bot contesta igual que en WhatsApp.</div>
+          <div id="so-lista"></div>
+          <div class="card">
+            <h3>Conectar una página</h3>
+            <div class="field"><label>Nombre para reconocerla</label><input id="so-nombre" maxlength="60" placeholder="Ej: Mi tienda"/></div>
+            <div class="field"><label>ID de la página de Facebook</label><input id="so-pagina" inputmode="numeric" placeholder="Ej: 123456789012345"/></div>
+            <div class="field"><label>Token de acceso de la página</label><input id="so-token" type="password" placeholder="EAAxxxxxxxxxxxxx" autocomplete="off"/></div>
+            <button class="btn-sm gold" data-act="so-conectar">🔗 Probar y conectar</button>
+            <p class="muted" id="so-msg"></p>
+            <details><summary>¿Dónde saco el ID y el token de la página?</summary>
+              <ol>
+                <li>Tu Instagram tiene que ser <b>cuenta profesional</b> y estar <b>vinculado a la página de Facebook</b> (en Instagram: Configuración → Cuenta → Cuentas vinculadas).</li>
+                <li>En <b>developers.facebook.com</b> → tu app → <b>Messenger → Configuración de la API</b>: agregá la página y generá el <b>token de acceso</b>. El ID de la página aparece junto a ese token.</li>
+                <li>Al conectar, el panel te muestra la <b>URL del webhook</b> y el <b>token de verificación</b>: pegalos en Meta (productos Messenger e Instagram → Webhooks) y suscribite al campo <b>messages</b>.</li>
+                <li>En Instagram, activá <b>Configuración → Mensajes y respuestas → Permitir acceso a los mensajes</b>.</li>
+              </ol>
+            </details>
+          </div>
+        </div>
       </div>
 
       <!-- Equipo -->
@@ -559,7 +583,7 @@ var __rtPWA = (function() {
 
 <script>
 // ============================================================ CONFIG ============================================================
-const APP = 'CentralbotAr', VERSION = '1.1';
+const APP = 'CentralbotAr', VERSION = '1.5';
 const VAPID_KEY = 'BBcs5KLmJz_VKqNOfTrTRk6zEnLRTGdj8ozAGmtGz3LzrtywnM2Zc2F1HGbr2lWX_G0nfNnDQzamuwsDtwu5qEM';   // Clave pública web push (Firebase > Configuración > Cloud Messaging > Certificados web push). Vacío = el botón de avisos no se muestra.
 const WA_ACTIVAR = '';   // WhatsApp del dueño para el botón «Activar mi cuenta» (con código de país, ej. 5491155551234). Vacío = el botón no se muestra.
 const FN = 'https://magnificent-jalebi-8408d5.netlify.app/.netlify/functions';
@@ -619,7 +643,7 @@ const ERRORES = {
   solo_dueño: 'Solo el dueño puede hacer esto.', tope_mensual: 'Llegaste al tope mensual de envíos de tu plan.', prueba_vencida: 'Tu prueba gratis terminó.',
   plantilla_no_aprobada: 'La plantilla todavía no está aprobada por Meta.', plantilla_no_existe: 'La plantilla no existe.', sin_destinatarios: 'No hay contactos con OK para esa etiqueta.',
   linea_sin_conectar: 'Ese número de WhatsApp no está conectado.', ventana_24h: 'Pasaron más de 24 h desde el último mensaje del cliente: solo se le puede escribir con una plantilla (campaña).',
-  token_invalido: 'Meta rechazó el token. Revisá el Phone Number ID y el token.', numero_en_uso: 'Ese número ya está conectado en otra cuenta.', cuenta_bloqueada: 'Cuenta bloqueada.',
+  token_invalido: 'Meta rechazó el token. Revisá el Phone Number ID y el token.', numero_en_uso: 'Ese número ya está conectado en otra cuenta.', pagina_en_uso: 'Esa página ya está conectada en otra cuenta.', adicional_no_activo: 'El adicional de Instagram y Messenger no está activo en tu plan. Pedilo y lo activamos.', falta_pagina_id: 'Falta el ID de la página.', cuenta_bloqueada: 'Cuenta bloqueada.',
   ya_iniciada: 'La campaña ya se inició.', campana_de_practica: 'Es una campaña de práctica.', conversacion_de_practica: 'Es un chat de práctica.', meta: 'Meta no pudo enviar el mensaje.',
   meta_no_responde: 'Meta no responde ahora. Probá en un rato.', interno: 'Error del servidor. Probá de nuevo.'
 };
@@ -824,6 +848,8 @@ function avisarCupo() {
 
 // ============================================================ BANDEJA ============================================================
 const FILTROS = [['todos', 'Todas'], ['atender', 'Para atender'], ['bot', 'Respondió el bot'], ['atendido', 'Atendidas']];
+function nombrePlataforma(c) { return c.plataforma === 'instagram' ? 'Instagram' : c.plataforma === 'messenger' ? 'Messenger' : 'WhatsApp'; }
+function iconoCanal(c) { return c.canal === 'social' ? (c.plataforma === 'instagram' ? '📸 ' : '💬 ') : ''; }
 function estadoTag(c) {
   const d = c._demo ? '🎓 ' : '';
   if (c.estado === 'derivado') return d + (c.urgente ? '<span class="tag red">🚨 Urgente</span>' : '<span class="tag warn">🙋 Derivado</span>');
@@ -845,7 +871,7 @@ function renderConvList() {
   const cont = $('conv-list'), lista = convsFiltradas();
   if (!lista.length) { cont.innerHTML = `<div class="empty-inbox">${S.convs.length ? 'No hay chats en este filtro.' : 'Todavía no llegó ningún mensaje.'}</div>`; return; }
   cont.innerHTML = lista.map(c => `<div class="conv-row ${c.id === S.convId ? 'active' : ''}" data-act="conv-abrir" data-id="${esc(c.id)}">
-      <div class="name"><span>${esc(c.nombre || c.telefono || c.id)}</span><span class="muted">${esc(fmt(c.ultimoMensajeFecha))}</span></div>
+      <div class="name"><span>${iconoCanal(c)}${esc(c.nombre || c.telefono || c.id)}</span><span class="muted">${esc(fmt(c.ultimoMensajeFecha))}</span></div>
       <div class="preview">${esc((c.ultimoMensaje || '').slice(0, 70))}</div><div>${estadoTag(c)}</div></div>`).join('');
 }
 function convActual() { return S.convs.find(c => c.id === S.convId); }
@@ -865,8 +891,8 @@ function abrirConversacion(id) {
 }
 function pintarCabecera() {
   const c = convActual(), h = $('chat-head'); if (!c || !h) return;
-  h.innerHTML = `<div><button class="btn-sm outline btn-volver" data-act="chat-volver">‹ Volver</button> <strong>${esc(c.nombre || c.telefono)}</strong>
-    <div class="muted">${esc(c.telefono || '')}${nombreLinea(c.lineaId) ? ' · ' + esc(nombreLinea(c.lineaId)) : ''} · ${estadoTag(c)}</div>${c.motivoDerivacion ? `<div class="muted">Motivo: ${esc(c.motivoDerivacion)}</div>` : ''}</div>
+  h.innerHTML = `<div><button class="btn-sm outline btn-volver" data-act="chat-volver">‹ Volver</button> <strong>${iconoCanal(c)}${esc(c.nombre || c.telefono)}</strong>
+    <div class="muted">${c.canal === 'social' ? esc(nombrePlataforma(c)) : esc(c.telefono || '')}${nombreLinea(c.lineaId) ? ' · ' + esc(nombreLinea(c.lineaId)) : ''} · ${estadoTag(c)}</div>${c.motivoDerivacion ? `<div class="muted">Motivo: ${esc(c.motivoDerivacion)}</div>` : ''}</div>
     <div class="row"><button class="btn-sm ${c.modoManual ? 'gold' : 'outline'}" data-act="chat-manual">${c.modoManual ? '🤖 Devolver al bot' : '🙋 Tomar control'}</button>
     <button class="btn-sm outline" data-act="chat-estado" data-v="${c.estado === 'atendido' ? 'cerrado' : 'atendido'}">${c.estado === 'atendido' ? 'Cerrar' : '✅ Marcar atendido'}</button></div>`;
   const av = $('chat-aviso'), inp = $('chat-input-text'), btn = $('btn-chat-enviar');
@@ -1171,12 +1197,18 @@ async function listaDel(campo, i) { const arr = ((S.neg || {})[campo] || []).sli
 // ============================================================ NÚMEROS DE WHATSAPP ============================================================
 function renderLineas() {
   $('aviso-legacy').classList.toggle('hidden', !(S.neg && S.neg.whatsapp && S.neg.whatsapp.token));
-  $('ln-lista').innerHTML = S.lineas.length ? S.lineas.map(l => `<div class="card"><div class="row" style="justify-content:space-between"><b>📲 ${esc(l.nombre)}</b><span class="tag">Conectado</span></div>
+  const wa = S.lineas.filter(l => l.canal !== 'social'), so = S.lineas.filter(l => l.canal === 'social');
+  $('ln-lista').innerHTML = wa.length ? wa.map(l => `<div class="card"><div class="row" style="justify-content:space-between"><b>📲 ${esc(l.nombre)}</b><span class="tag">Conectado</span></div>
     <div class="muted">${esc(l.display || '')}${l.verificado ? ' · ' + esc(l.verificado) : ''} · ID ${esc(l.id)}</div>
     <div class="row" style="margin-top:8px"><button class="btn-sm outline" data-act="ln-datos" data-id="${esc(l.id)}">Ver datos del webhook</button><button class="btn-sm outline" data-act="ln-desconectar" data-id="${esc(l.id)}">Desconectar</button></div></div>`).join('') : '<div class="card"><div class="vacio">Todavía no conectaste ningún número.</div></div>';
+  const on = !!(S.neg && S.neg.features && S.neg.features.canalesSociales === true);
+  $('so-bloque').classList.toggle('hidden', !on);
+  $('so-lista').innerHTML = so.length ? so.map(l => `<div class="card"><div class="row" style="justify-content:space-between"><b>💬 ${esc(l.nombre)}</b><span class="tag">Conectada</span></div>
+    <div class="muted">Messenger${l.igId ? ' + Instagram' : ' (esta página no tiene Instagram vinculado)'} · ${esc(l.display || '')} · ID ${esc(l.id)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn-sm outline" data-act="so-datos" data-id="${esc(l.id)}">Ver datos del webhook</button><button class="btn-sm outline" data-act="so-desconectar" data-id="${esc(l.id)}">Desconectar</button></div></div>`).join('') : '<div class="card"><div class="vacio">Todavía no conectaste ninguna página.</div></div>';
 }
-function datosWebhook(r, titulo) {
-  abrirModal(`<h3>${titulo}</h3><p class="muted" style="margin-top:0">Pegá estos dos datos en tu app de Meta: <b>WhatsApp → Configuración → Webhook</b>, y suscribite al campo <b>messages</b>.</p>
+function datosWebhook(r, titulo, social) {
+  abrirModal(`<h3>${titulo}</h3><p class="muted" style="margin-top:0">${social ? 'Pegá estos dos datos en tu app de Meta: <b>Messenger → Configuración → Webhooks</b> y <b>Instagram → Webhooks</b>, y suscribite al campo <b>messages</b>.' : 'Pegá estos dos datos en tu app de Meta: <b>WhatsApp → Configuración → Webhook</b>, y suscribite al campo <b>messages</b>.'}</p>
     <div class="field"><label>URL de devolución de llamada</label><code class="copia">${esc(r.webhookUrl)}</code></div><div class="row"><button class="btn-sm" data-act="copiar" data-v="${esc(r.webhookUrl)}">📋 Copiar URL</button></div>
     <div class="field" style="margin-top:12px"><label>Token de verificación</label><code class="copia">${esc(r.verifyToken)}</code></div><div class="row"><button class="btn-sm" data-act="copiar" data-v="${esc(r.verifyToken)}">📋 Copiar token</button></div>
     <div class="row" style="margin-top:16px"><button class="btn-sm gold" data-act="modal-cerrar">Listo</button></div>`);
@@ -1191,6 +1223,18 @@ async function conectarLinea() {
   datosWebhook(r, '✅ Conectado: ' + esc(r.display || nombre));
   if (r.suscripcion === 'error') toast('Conectado, pero Meta no dejó suscribir la cuenta: ' + (r.suscripcionError || 'error') + '. Revisá el ID de la cuenta o avisanos.', true);
   else if (r.suscripcion === 'ok') toast('✅ Cuenta de WhatsApp suscripta: Meta ya avisa los mensajes');
+}
+
+async function conectarSocial() {
+  const nombre = $('so-nombre').value.trim(), paginaId = $('so-pagina').value.trim(), token = $('so-token').value.trim(), msg = $('so-msg');
+  if (!paginaId || !token) { msg.textContent = 'Completá el ID de la página y el token.'; return; }
+  msg.textContent = 'Probando la conexión con Meta…';
+  const r = await fnPost('conectarSocial', { nombre, paginaId, token });
+  if (!r.ok) { msg.textContent = r.texto; return; }
+  msg.textContent = ''; $('so-token').value = ''; $('so-pagina').value = ''; $('so-nombre').value = '';
+  datosWebhook(r, '✅ Conectada: ' + esc(r.paginaNombre || nombre), true);
+  if (!r.tieneInstagram) toast('Conectada solo Messenger: esta página no tiene un Instagram profesional vinculado.', true);
+  if (r.suscripcion === 'error') toast('Conectada, pero Meta no dejó suscribir la página: ' + (r.suscripcionError || 'error'), true);
 }
 
 // ============================================================ MI EQUIPO ============================================================
@@ -1338,7 +1382,7 @@ async function renderAdmin() {
       const est = n.banned ? '<span class="tag red">Pausada</span>' : dm === null ? '<span class="tag">Cliente</span>' : dias === undefined || dias === null ? '<span class="tag gris">Sin prueba</span>' : dias < 0 ? '<span class="tag red">Prueba vencida</span>' : `<span class="tag warn">Prueba: ${dias} día(s)</span>`;
       const mes = n.mesClave === mesActual();
       return `<div class="card"><div class="row" style="justify-content:space-between"><b>${esc(n.nombreNegocio || '(sin nombre)')}</b>${est}</div><div class="muted">${esc(f.email)} · Bot ${mes ? (n.mensajesEsteMes || 0) : 0}/${n.features && n.features.limiteMensajesMes != null ? n.features.limiteMensajesMes : DEF.limiteMensajesMes} · Envíos ${mes ? (n.enviosEsteMes || 0) : 0}/${n.features && n.features.limiteEnviosMes != null ? n.features.limiteEnviosMes : DEF.limiteEnviosMes}</div>
-      <div class="row" style="margin-top:8px"><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="7" ${dm === null ? 'disabled' : ''}>+7 días</button><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="30" ${dm === null ? 'disabled' : ''}>+30 días</button><button class="btn-sm gold" data-act="adm-cliente" data-id="${esc(f.id)}" ${dm === null ? 'disabled' : ''}>Pasar a cliente</button><button class="btn-sm outline" data-act="adm-resp" data-id="${esc(f.id)}">+500 respuestas</button><button class="btn-sm outline" data-act="adm-envios" data-id="${esc(f.id)}">+500 envíos</button></div></div>`; }).join('') || '<div class="vacio">No hay negocios.</div>';
+      <div class="row" style="margin-top:8px"><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="7" ${dm === null ? 'disabled' : ''}>+7 días</button><button class="btn-sm outline" data-act="adm-dias" data-id="${esc(f.id)}" data-v="30" ${dm === null ? 'disabled' : ''}>+30 días</button><button class="btn-sm gold" data-act="adm-cliente" data-id="${esc(f.id)}" ${dm === null ? 'disabled' : ''}>Pasar a cliente</button><button class="btn-sm outline" data-act="adm-resp" data-id="${esc(f.id)}">+500 respuestas</button><button class="btn-sm outline" data-act="adm-envios" data-id="${esc(f.id)}">+500 envíos</button><button class="btn-sm ${n.features && n.features.canalesSociales === true ? 'gold' : 'outline'}" data-act="adm-social" data-id="${esc(f.id)}">${n.features && n.features.canalesSociales === true ? '✅ Instagram y Messenger activo (apagar)' : 'Activar Instagram y Messenger'}</button></div></div>`; }).join('') || '<div class="vacio">No hay negocios.</div>';
   } catch (e) { cont.innerHTML = '<div class="vacio">Sin permiso o error: ' + esc(e.code || e.message) + '</div>'; }
 }
 async function admDias(id, dias) {
@@ -1362,6 +1406,9 @@ const ACT = {
   'cp-borrar': async el => { if (confirm('¿Borrar esta campaña? Solo se borra el registro.')) { await nref().collection('campanas').doc(el.dataset.id).delete(); toast('Campaña borrada'); } },
   'neg-guardar': guardarNegocio, 'hor-guardar': guardarHorario, 'prod-add': prodAdd, 'faq-add': faqAdd, 'prod-del': el => listaDel('productos', +el.dataset.i), 'faq-del': el => listaDel('faqs', +el.dataset.i),
   'ln-conectar': conectarLinea,
+  'so-conectar': conectarSocial,
+  'so-datos': async el => { const r = await fnPost('conectarSocial', { accion: 'datos', paginaId: el.dataset.id }); if (!r.ok) toast(r.texto, true); else datosWebhook(r, 'Datos del webhook', true); },
+  'so-desconectar': async el => { if (!confirm('¿Desconectar esta página? Dejás de recibir y enviar mensajes de Messenger e Instagram hasta volver a conectarla.')) return; const r = await fnPost('conectarSocial', { accion: 'desconectar', paginaId: el.dataset.id }); toast(r.ok ? 'Página desconectada' : r.texto, !r.ok); },
   'ln-datos': async el => { const r = await fnPost('conectarLinea', { accion: 'datos', phoneNumberId: el.dataset.id }); if (!r.ok) toast(r.texto, true); else datosWebhook(r, 'Datos del webhook'); },
   'ln-desconectar': async el => { if (!confirm('¿Desconectar este número? Dejás de recibir y enviar mensajes por él hasta volver a conectarlo.')) return; const r = await fnPost('conectarLinea', { accion: 'desconectar', phoneNumberId: el.dataset.id }); toast(r.ok ? 'Número desconectado' : r.texto, !r.ok); },
   'eq-invitar': invitar, 'eq-revocar': async el => { await nref().collection('invitaciones').doc(el.dataset.id).delete(); renderEquipo(); },
@@ -1370,6 +1417,7 @@ const ACT = {
   'adm-dias': el => admDias(el.dataset.id, +el.dataset.v),
   'adm-cliente': async el => { await db.collection('negocios').doc(el.dataset.id).update({ demoHasta: null }); toast('Pasó a cliente'); renderAdmin(); },
   'adm-resp': async el => { const r = db.collection('negocios').doc(el.dataset.id), n = (await r.get()).data() || {}, cur = n.features && n.features.limiteMensajesMes != null ? n.features.limiteMensajesMes : DEF.limiteMensajesMes; await r.update({ 'features.limiteMensajesMes': cur + 500 }); toast('+500 respuestas'); renderAdmin(); },
+  'adm-social': async el => { const r = db.collection('negocios').doc(el.dataset.id), n = (await r.get()).data() || {}, on = !!(n.features && n.features.canalesSociales === true); await r.update({ 'features.canalesSociales': !on }); toast(on ? 'Instagram y Messenger apagado' : 'Instagram y Messenger activado'); renderAdmin(); },
   'adm-envios': async el => { await db.collection('negocios').doc(el.dataset.id).update({ 'features.limiteEnviosMes': FV.increment(500) }); toast('+500 envíos'); renderAdmin(); }
 };
 document.addEventListener('click', e => {
