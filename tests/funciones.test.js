@@ -14,9 +14,11 @@ const check = (c, msg) => { if (c) okN++; else { malN++; console.log("  ✗ FALL
 let enviados = [], iaRespuesta = null, graphRespuesta = null;
 global.fetch = async (url, opts) => {
   const body = opts && opts.body ? JSON.parse(opts.body) : null;
+  if (String(url).includes("api.anthropic.com") && iaRespuesta === "ia_error") return { ok: false, status: 401, json: async () => ({ error: { type: "authentication_error", message: "invalid x-api-key" } }) };
   if (String(url).includes("api.anthropic.com")) return { ok: true, json: async () => ({ content: [{ text: typeof iaRespuesta === "function" ? iaRespuesta(body) : iaRespuesta }] }) };
   if (String(url).includes("/messages")) {
     if (graphRespuesta === "fallar") return { ok: false, status: 400, json: async () => ({ error: { message: "bad number", code: 131026 } }) };
+    if (graphRespuesta === "ar" && /^549/.test(body.to)) return { ok: false, status: 400, json: async () => ({ error: { message: "Recipient phone number not in allowed list", code: 131030 } }) };
     enviados.push(body); return { ok: true, json: async () => ({ messages: [{ id: "wamid.OUT" + enviados.length }] }) };
   }
   if (String(url).includes("graph.facebook.com") && String(url).includes("display_phone_number")) {
@@ -351,6 +353,26 @@ function sembrarNegocio(extra = {}) {
   check(llamadasIA === 0 && F.read("negocios/n1").faqEsteMes === 2 && enviados.length === 2, "mensaje largo con otro tema NO se contesta como FAQ (cupo agotado: queda para una persona)");
   iaRespuesta = antesIA;
   check(require("../netlify/functions/_lib/common").LIMITES.limiteMensajesMes === 500, "tope base de respuestas: 500");
+
+  // v1.3: formato argentino ante #131030, motivo del error de envío y error de la IA a la vista
+  console.log("• v1.3 envío argentino y errores visibles");
+  check(C.variantesAR("5491157421737")[0] === "54111557421737", "variante AMBA: 54 11 15 57421737");
+  check(C.variantesAR("541157421737").length === 0 && C.variantesAR("").length === 0, "números que no son celulares 549 no tienen variantes");
+  enviados = []; graphRespuesta = "ar";
+  let rr = await C.enviarTexto("tok", "111", "5491157421737", "hola");
+  check(rr.ok && enviados.length === 1 && enviados[0].to === "54111557421737", "ante #131030 reintenta con 54+área+15 y llega");
+  graphRespuesta = "fallar"; enviados = [];
+  rr = await C.enviarTexto("tok", "111", "5491157421737", "hola");
+  check(!rr.ok && rr.codigo === 131026 && enviados.length === 0, "otros errores no se reintentan y se informan");
+  graphRespuesta = null;
+  sembrarNegocio({ features: { limiteMensajesMes: 100, limiteEnviosMes: 30 } });
+  iaRespuesta = "ia_error"; graphRespuesta = "fallar"; enviados = [];
+  await webhook.handler(evWebhook(payloadMsg("e1", "hola necesito ayuda con algo raro")));
+  const convE = F.read("negocios/n1/conversaciones/111_5491155551111");
+  check(convE && /error_ia: authentication_error/.test(convE.motivoDerivacion || convE.motivo || JSON.stringify(convE)), "error de la IA queda como motivo visible");
+  const msgsE = [...F.store.entries()].filter(([k]) => k.startsWith("negocios/n1/conversaciones/111_5491155551111/mensajes/")).map(([, v]) => v);
+  check(msgsE.some(m => m.ok === false && /bad number|131026/.test(String(m.error || ""))), "mensaje fallido guarda el motivo del error");
+  iaRespuesta = antesIA; graphRespuesta = null;
 
   console.log(`\n${okN} verificaciones OK, ${malN} fallas`);
   process.exit(malN ? 1 : 0);

@@ -112,7 +112,24 @@ async function devolverContador(negRef, campo, cantidad) {
 }
 
 /* ───────── Meta (WhatsApp Cloud API) ───────── */
+// Argentina: Meta devuelve los celulares como 549<área><número>, pero la lista de destinatarios del número de prueba
+// los guarda como 54<área>15<número>. Si Meta rechaza con #131030 (destinatario no permitido), se reintenta con ese formato.
+function variantesAR(to) {
+  const t = String(to || "").replace(/\D/g, "");
+  if (!/^549\d{10}$/.test(t)) return [];
+  const resto = t.slice(3);
+  return [2, 3, 4].map(n => "54" + resto.slice(0, n) + "15" + resto.slice(n));
+}
 async function graphPost(token, phoneNumberId, payload) {
+  const r = await graphPostUno(token, phoneNumberId, payload);
+  if (r.ok || r.codigo !== 131030) return r;
+  for (const v of variantesAR(payload && payload.to)) {
+    const r2 = await graphPostUno(token, phoneNumberId, Object.assign({}, payload, { to: v }));
+    if (r2.ok) return r2;
+  }
+  return r;
+}
+async function graphPostUno(token, phoneNumberId, payload) {
   try {
     const r = await fetch(`${GRAPH}/${phoneNumberId}/messages`, {
       method: "POST",
@@ -196,5 +213,5 @@ function limpiarTelefono(t) { return String(t || "").replace(/\D/g, ""); }
 module.exports = {
   admin, init, TZ, ADMIN_EMAIL, LIMITES, corsHeaders, resp, verificarUsuario, partesAR, mesClave, enHorario,
   reservarContador, devolverContador, sumarFaq, enviarTexto, enviarPlantilla, graphPost, firmaValida,
-  buscarLineaPorPhone, cargarLinea, limpiarTelefono, avisarEquipo,
+  buscarLineaPorPhone, cargarLinea, limpiarTelefono, avisarEquipo, variantesAR,
 };

@@ -1,4 +1,4 @@
-/* CentralbotAr — webhook de WhatsApp — v1.2 — 2026-12-09
+/* CentralbotAr — webhook de WhatsApp — v1.3 — 2026-12-09
    Cambios v1.0 (sobre v0.2):
    - Valida la firma de Meta (X-Hub-Signature-256) con META_APP_SECRET (o el secreto propio de la línea). Sin firma válida no se procesa nada.
    - El token de WhatsApp vive en negocios/{id}/secretos/{phoneNumberId} (solo lo lee el servidor). La conexión vieja (negocio.whatsapp) sigue funcionando como respaldo.
@@ -9,6 +9,7 @@
    - Contador mensual que se reinicia solo; modelo de IA configurable (CLAUDE_MODEL).
    v1.1: aviso push al equipo cuando una conversación necesita a una persona (derivada o pendiente), una sola vez por cambio de estado.
    v1.2: pregunta frecuente EXACTA = respuesta sin IA, sin gastar cupo (se cuenta aparte en faqEsteMes) y aun con el cupo agotado; tope base 500.
+   v1.3: guarda el motivo del error de envío y de la IA (visible en el panel); reintento de envío con formato argentino 54+área+15 ante #131030.
    PENDIENTE: descarga de imágenes/audios. */
 const C = require("./_lib/common");
 
@@ -217,7 +218,9 @@ function buscarFaqExacta(faqs, texto) {
 async function responder(linea, convRef, tel, texto, autor) {
   const F = C.admin.firestore.FieldValue;
   const r = await C.enviarTexto(linea.token, linea.phoneNumberId, tel, texto);
-  await convRef.collection("mensajes").add({ texto, autor, timestamp: F.serverTimestamp(), ok: r.ok });
+  const msg = { texto, autor, timestamp: F.serverTimestamp(), ok: r.ok };
+  if (!r.ok && r.error) { msg.error = String(r.error).slice(0, 200); console.error("Envio fallido:", msg.error); }
+  await convRef.collection("mensajes").add(msg);
   await convRef.set({ ultimoMensaje: texto, ultimoMensajeFecha: F.serverTimestamp() }, { merge: true });
   return r;
 }
@@ -257,8 +260,14 @@ async function generarRespuesta(neg, convRef, mensajeNuevo, enHorarioAhora) {
       headers: { "Content-Type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({ model: process.env.CLAUDE_MODEL || "claude-haiku-5-5", max_tokens: 500, system: sistema, messages: msgs }),
     });
-    const data = await r.json();
+    const data = await r.json().catch(() => ({}));
     const t = data.content && data.content[0] && data.content[0].text || "";
+    if (!t) {
+      // La API no devolvió texto (clave inválida, sin crédito, modelo inexistente, etc.): se deja el motivo a la vista.
+      const det = (data.error && (data.error.type || data.error.message)) || ("http_" + r.status);
+      console.error("IA sin respuesta:", r.status, JSON.stringify(data.error || {}).slice(0, 300));
+      return { tipo: "otro", derivar: true, urgente: false, motivo: ("error_ia: " + det).slice(0, 200), respuesta: "Disculpá, no pude procesar tu mensaje. Ya te contactamos." };
+    }
     return parsearIA(t);
   } catch (e) {
     console.error("Error IA:", e);

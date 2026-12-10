@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  CENTRALBOTAR — v1.2
+  CENTRALBOTAR — v1.3
   Fecha de esta versión: 2026-12-09
+  v1.3: si un mensaje no se pudo enviar, el panel muestra el motivo que da Meta; el servidor reintenta con el formato de celular argentino (54 área 15) cuando Meta rechaza
+        el destinatario del número de prueba, y deja a la vista el error de la IA. No cambia reglas ni borra datos.
   v1.2: tope base de 500 respuestas del bot por mes (antes 200); las preguntas frecuentes exactas se contestan sin IA, no gastan cupo y se cuentan aparte;
         menú admin: botón «+500 respuestas». No cambia reglas ni borra datos (las cuentas que ya tienen su tope guardado lo conservan hasta que toques el botón).
   v1.1: aviso push al celular del dueño y los agentes cuando una conversación necesita a una persona (derivada, urgente o pendiente).
@@ -854,7 +856,7 @@ function abrirConversacion(id) {
   if (S.unsub.msgs) S.unsub.msgs();
   S.unsub.msgs = nref().collection('conversaciones').doc(id).collection('mensajes').orderBy('timestamp', 'asc').limit(300).onSnapshot(snap => {
     const el = $('chat-msgs'); if (!el) return;
-    el.innerHTML = snap.docs.map(d => { const m = d.data(); return `<div class="bubble ${esc(m.autor)}">${esc(m.texto)}<small>${esc(fmt(m.timestamp))}${m.autor === 'bot' ? ' · bot' : ''}${m.ok === false ? ' · ⚠️ no se envió' : ''}</small></div>`; }).join('');
+    el.innerHTML = snap.docs.map(d => { const m = d.data(); return `<div class="bubble ${esc(m.autor)}">${esc(m.texto)}<small>${esc(fmt(m.timestamp))}${m.autor === 'bot' ? ' · bot' : ''}${m.ok === false ? ' · ⚠️ no se envió' + (m.error ? ' (' + esc(m.error) + ')' : '') : ''}</small></div>`; }).join('');
     el.scrollTop = el.scrollHeight;
   }, e => { const el = $('chat-msgs'); if (el) el.innerHTML = `<div class="empty-inbox">Error: ${esc(e.code || e.message)}</div>`; });
 }

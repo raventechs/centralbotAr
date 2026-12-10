@@ -1,5 +1,5 @@
 /* Service Worker — CentralbotAr v1.1 | RavenTechs | red primero, caché solo como respaldo sin conexión */
-var CACHE = 'centralbotar-pwa-v5';
+var CACHE = 'centralbotar-pwa-v6';
 var SHELL = ['/centralbotar.html', '/manifest.json'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).catch(function () {}).then(function () { return self.skipWaiting(); }));
