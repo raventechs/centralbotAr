@@ -1,6 +1,8 @@
 /* CentralbotAr — conectar / desconectar un número de WhatsApp (línea) — v1.0 — 2026-11-17
    El token de Meta se guarda en negocios/{id}/secretos/{phoneNumberId}: solo lo lee el servidor (las reglas bloquean todo acceso del panel).
-   Antes de guardar, se prueba el token contra Meta; si no sirve, no se guarda nada. */
+   Antes de guardar, se prueba el token contra Meta; si no sirve, no se guarda nada.
+   v1.1: si se carga el ID de la cuenta de WhatsApp (WABA), la app queda suscripta a esa cuenta (subscribed_apps) para que Meta avise los mensajes entrantes.
+         Si la suscripción falla, la línea queda conectada igual y se devuelve un aviso (no se pierde nada). */
 const C = require("./_lib/common");
 
 exports.handler = async (event) => {
@@ -64,9 +66,21 @@ exports.handler = async (event) => {
     const neg = (await negRef.get()).data() || {};
     if (neg.whatsapp && String(neg.whatsapp.phoneNumberId) === phoneId) await negRef.update({ whatsapp: F.delete() });
 
+    // v1.1: suscribir la app a la cuenta de WhatsApp (sin esto Meta no avisa los mensajes que entran)
+    const wabaId = String(b.wabaId || "").replace(/\D/g, "");
+    let suscripcion = "omitida", suscripcionError = "";
+    if (wabaId) {
+      try {
+        const r = await fetch(`https://graph.facebook.com/v21.0/${wabaId}/subscribed_apps`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.success !== false) { suscripcion = "ok"; await negRef.collection("lineas").doc(phoneId).set({ wabaId }, { merge: true }); }
+        else { suscripcion = "error"; suscripcionError = String((j.error && (j.error.message || j.error.code)) || ("http_" + r.status)).slice(0, 200); }
+      } catch (e) { suscripcion = "error"; suscripcionError = "meta_no_responde"; }
+    }
+
     const base = process.env.URL || "https://magnificent-jalebi-8408d5.netlify.app";
     const webhookUrl = `${base}/.netlify/functions/webhookWhatsapp?negocioId=${u.negocioId}&linea=${phoneId}`;
-    return C.resp(event, 200, { ok: true, webhookUrl, verifyToken, display, verificado });
+    return C.resp(event, 200, { ok: true, webhookUrl, verifyToken, display, verificado, suscripcion, suscripcionError });
   } catch (e) {
     if (e && e.status) return C.resp(event, e.status, { error: e.error });
     console.error("conectarLinea:", e);

@@ -25,6 +25,10 @@ global.fetch = async (url, opts) => {
     if ((opts.headers.Authorization || "").includes("MALO")) return { ok: false, status: 401, json: async () => ({ error: { message: "token inválido" } }) };
     return { ok: true, json: async () => ({ display_phone_number: "+54 9 11 5555-0000", verified_name: "RavenTechs" }) };
   }
+  if (String(url).includes("/subscribed_apps")) {
+    if ((opts.headers.Authorization || "").includes("SINPERMISO")) return { ok: false, status: 400, json: async () => ({ error: { message: "(#200) permisos insuficientes", code: 200 } }) };
+    return { ok: true, json: async () => ({ success: true }) };
+  }
   throw new Error("fetch inesperado " + url);
 };
 
@@ -224,6 +228,14 @@ function sembrarNegocio(extra = {}) {
   F.seed("negocios/n1", Object.assign(F.read("negocios/n1"), { whatsapp: { phoneNumberId: "444", token: "VIEJO", verifyToken: "cba_old" } }));
   await conectar.handler(ev({ negocioId: "n1", phoneNumberId: "444", token: "EAAnuevo4", nombre: "Viejo" }, "tok:u1:a@a.com"));
   check(F.read("negocios/n1").whatsapp === undefined, "al reconectar, el token viejo que estaba a la vista se borra del negocio");
+  // v1.4: suscripción automática de la cuenta de WhatsApp
+  r = await conectar.handler(ev({ negocioId: "n1", phoneNumberId: "222", token: "EAAbueno", nombre: "RavenTechs", wabaId: "2017509535552700" }, "tok:u1:a@a.com"));
+  check(r.statusCode === 200 && j(r).suscripcion === "ok" && F.read("negocios/n1/lineas/222").wabaId === "2017509535552700", "con ID de cuenta: queda suscripta y se guarda el ID");
+  r = await conectar.handler(ev({ negocioId: "n1", phoneNumberId: "222", token: "EAAbueno", nombre: "RavenTechs" }, "tok:u1:a@a.com"));
+  check(j(r).suscripcion === "omitida", "sin ID de cuenta: conecta igual y avisa que no se suscribió");
+  r = await conectar.handler(ev({ negocioId: "n1", phoneNumberId: "555", token: "EAAbueno_SINPERMISO", nombre: "Sin permiso", wabaId: "999" }, "tok:u1:a@a.com"));
+  check(r.statusCode === 200 && j(r).suscripcion === "error" && /permisos/.test(j(r).suscripcionError) && F.read("negocios/n1/secretos/555").token, "si Meta rechaza la suscripción: la línea queda conectada y se informa el motivo");
+  await conectar.handler(ev({ negocioId: "n1", phoneNumberId: "555", accion: "desconectar" }, "tok:u1:a@a.com"));
   await conectar.handler(ev({ negocioId: "n1", phoneNumberId: "222", accion: "desconectar" }, "tok:u1:a@a.com"));
   check(!F.read("negocios/n1/secretos/222") && !F.read("lineasIndex/222"), "desconectar borra token e índice");
 
@@ -313,6 +325,12 @@ function sembrarNegocio(extra = {}) {
   check(!require("./fakeFirebase").store.has("negocios/n1/pushTokens/" + require("crypto").createHash("sha1").update(TOKM).digest("hex")), "el celular con token vencido se borra solo");
   await webhook.handler(evWebhook(payloadMsg("p2", "hola? sigo esperando")));
   check(F.PUSHES.length === 1, "si el chat ya estaba derivado no se vuelve a avisar (sin spam)");
+  Date.now = () => new Date("2026-11-15T13:05:00Z").getTime();
+  await webhook.handler(evWebhook(payloadMsg("p2a", "sigo acá")));
+  check(F.PUSHES.length === 1, "a los 5 minutos todavía no se repite el aviso");
+  Date.now = () => new Date("2026-11-15T13:12:00Z").getTime();
+  await webhook.handler(evWebhook(payloadMsg("p2b", "alguien me atiende?")));
+  check(F.PUSHES.length === 2, "pasados 10 minutos, si el cliente sigue esperando se avisa de nuevo");
   // en horario, presupuesto => pendiente => avisa
   sembrarNegocio({ horario: hor }); await regPush.handler(ev({ negocioId: "n1", token: TOKA }, "tok:u1:a@a.com")); F.PUSHES.length = 0;
   Date.now = () => lunes10.getTime();

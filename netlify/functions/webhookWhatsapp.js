@@ -1,4 +1,4 @@
-/* CentralbotAr — webhook de WhatsApp — v1.3 — 2026-12-09
+/* CentralbotAr — webhook de WhatsApp — v1.4 — 2026-12-09
    Cambios v1.0 (sobre v0.2):
    - Valida la firma de Meta (X-Hub-Signature-256) con META_APP_SECRET (o el secreto propio de la línea). Sin firma válida no se procesa nada.
    - El token de WhatsApp vive en negocios/{id}/secretos/{phoneNumberId} (solo lo lee el servidor). La conexión vieja (negocio.whatsapp) sigue funcionando como respaldo.
@@ -10,6 +10,7 @@
    v1.1: aviso push al equipo cuando una conversación necesita a una persona (derivada o pendiente), una sola vez por cambio de estado.
    v1.2: pregunta frecuente EXACTA = respuesta sin IA, sin gastar cupo (se cuenta aparte en faqEsteMes) y aun con el cupo agotado; tope base 500.
    v1.3: guarda el motivo del error de envío y de la IA (visible en el panel); reintento de envío con formato argentino 54+área+15 ante #131030.
+   v1.4: re-aviso push si el chat sigue esperando a una persona y el cliente vuelve a escribir (máx. 1 cada 10 min por chat).
    PENDIENTE: descarga de imágenes/audios. */
 const C = require("./_lib/common");
 
@@ -192,10 +193,14 @@ async function procesarMensaje(db, linea, value, msg) {
   if (ia.derivar) await avisarSiCorresponde(linea, convRef, previo, "derivado", nombre, texto, !!ia.urgente);
 }
 
-// Avisa al equipo SOLO cuando la conversación pasa a necesitar a una persona (no en cada mensaje): así no hay spam.
+// Avisa al equipo cuando la conversación pasa a necesitar a una persona (y, si sigue esperando, cada 10 minutos como máximo): así no hay spam.
+// v1.4: si el chat ya estaba esperando a una persona y el cliente sigue escribiendo, se vuelve a avisar, como máximo una vez cada 10 minutos por chat.
+const REAVISO_MS = 10 * 60 * 1000;
 async function avisarSiCorresponde(linea, convRef, previo, nuevoEstado, nombre, texto, urgente) {
   const antes = previo && previo.estado;
-  if (antes === nuevoEstado || (antes === "derivado" && nuevoEstado === "pendiente_humano")) return;
+  const mismo = antes === nuevoEstado || (antes === "derivado" && nuevoEstado === "pendiente_humano");
+  if (mismo && Date.now() - ((previo && previo.ultimoAvisoMs) || 0) < REAVISO_MS) return;
+  await convRef.set({ ultimoAvisoMs: Date.now() }, { merge: true });
   await C.avisarEquipo(linea.negRef, {
     titulo: (urgente ? "🚨 URGENTE · " : "🙋 ") + (nombre || "Cliente"),
     cuerpo: String(texto || "").slice(0, 140), convId: convRef.id, urgente,

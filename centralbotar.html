@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!--
   ════════════════════════════════════════════════════════════
-  CENTRALBOTAR — v1.3
+  CENTRALBOTAR — v1.4
   Fecha de esta versión: 2026-12-09
+  v1.4: al conectar un número se puede cargar el ID de la cuenta de WhatsApp (opcional): CentralbotAr suscribe solo la app a esa cuenta, sin pasos manuales en Meta.
+        Si falla, el número queda conectado y se muestra el aviso. No cambia reglas ni borra datos.
   v1.3: si un mensaje no se pudo enviar, el panel muestra el motivo que da Meta; el servidor reintenta con el formato de celular argentino (54 área 15) cuando Meta rechaza
         el destinatario del número de prueba, y deja a la vista el error de la IA. No cambia reglas ni borra datos.
   v1.2: tope base de 500 respuestas del bot por mes (antes 200); las preguntas frecuentes exactas se contestan sin IA, no gastan cupo y se cuentan aparte;
@@ -482,6 +484,7 @@ var __rtPWA = (function() {
           <h3>Conectar un número</h3>
           <div class="field"><label>Nombre para reconocerlo</label><input id="ln-nombre" maxlength="60" placeholder="Ej: Seguridad Oeste"/></div>
           <div class="field"><label>Phone Number ID (de Meta)</label><input id="ln-phone" inputmode="numeric" placeholder="Ej: 123456789012345"/></div>
+          <div class="field"><label>ID de la cuenta de WhatsApp (recomendado)</label><input id="ln-waba" inputmode="numeric" placeholder="Ej: 2017509535552700"/><small class="muted">Está en Meta, junto al Phone Number ID. Con este dato la conexión queda lista sola y Meta empieza a avisar los mensajes.</small></div>
           <div class="field"><label>Token de acceso permanente</label><input id="ln-token" type="password" placeholder="EAAxxxxxxxxxxxxx" autocomplete="off"/></div>
           <button class="btn-sm gold" data-act="ln-conectar">🔗 Probar y conectar</button>
           <p class="muted" id="ln-msg"></p>
@@ -1179,13 +1182,15 @@ function datosWebhook(r, titulo) {
     <div class="row" style="margin-top:16px"><button class="btn-sm gold" data-act="modal-cerrar">Listo</button></div>`);
 }
 async function conectarLinea() {
-  const nombre = $('ln-nombre').value.trim(), phoneNumberId = $('ln-phone').value.trim(), token = $('ln-token').value.trim(), msg = $('ln-msg');
+  const nombre = $('ln-nombre').value.trim(), phoneNumberId = $('ln-phone').value.trim(), token = $('ln-token').value.trim(), wabaId = $('ln-waba').value.trim(), msg = $('ln-msg');
   if (!phoneNumberId || !token) { msg.textContent = 'Completá el Phone Number ID y el token.'; return; }
   msg.textContent = 'Probando la conexión con Meta…';
-  const r = await fnPost('conectarLinea', { nombre, phoneNumberId, token });
+  const r = await fnPost('conectarLinea', { nombre, phoneNumberId, token, wabaId });
   if (!r.ok) { msg.textContent = r.texto; return; }
-  msg.textContent = ''; $('ln-token').value = ''; $('ln-phone').value = ''; $('ln-nombre').value = '';
+  msg.textContent = ''; $('ln-token').value = ''; $('ln-phone').value = ''; $('ln-waba').value = ''; $('ln-nombre').value = '';
   datosWebhook(r, '✅ Conectado: ' + esc(r.display || nombre));
+  if (r.suscripcion === 'error') toast('Conectado, pero Meta no dejó suscribir la cuenta: ' + (r.suscripcionError || 'error') + '. Revisá el ID de la cuenta o avisanos.', true);
+  else if (r.suscripcion === 'ok') toast('✅ Cuenta de WhatsApp suscripta: Meta ya avisa los mensajes');
 }
 
 // ============================================================ MI EQUIPO ============================================================
